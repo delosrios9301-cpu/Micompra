@@ -773,7 +773,6 @@ export function createWorkspaceStore({ onChange = () => {}, onStatus = () => {},
         verifiedAt,
         verifiedBy: user.uid,
         sourceUpdatedAt: timestampToIso(current.data()?.updatedAt),
-        sourceDigest: stableJson(originalWorkspace),
         note: 'Instantánea verificada transaccionalmente. El documento original continúa siendo la fuente activa; cualquier escritura legacy posterior requiere una nueva copia antes de activar records.'
       });
     });
