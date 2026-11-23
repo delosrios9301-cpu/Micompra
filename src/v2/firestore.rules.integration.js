@@ -361,3 +361,27 @@ test('dos dispositivos no pueden crear dos copias con el mismo identificador de 
   await assertSucceeds(second.commit());
   assert.equal((await assertSucceeds(getDocs(collection(writer, 'userWorkspaces/owner/receiptFiles')))).size,2);
 });
+
+test('el documento legacy no se puede eliminar, ni siquiera por su propietario', async () => {
+  const owner = env.authenticatedContext('owner', { email: 'owner@example.com' }).firestore();
+  const member = env.authenticatedContext('member', { email: 'member@example.com' }).firestore();
+  await assertFails(deleteDoc(doc(owner, 'userWorkspaces/owner')));
+  await assertFails(deleteDoc(doc(member, 'userWorkspaces/owner')));
+  assert.equal((await getDoc(doc(owner, 'userWorkspaces/owner'))).exists(), true);
+});
+
+test('una escritura legacy concurrente invalida la verificación transaccional', async () => {
+  const owner = env.authenticatedContext('owner', { email: 'owner@example.com' }).firestore();
+  const member = env.authenticatedContext('member', { email: 'member@example.com' }).firestore();
+  const source = doc(owner, 'userWorkspaces/owner');
+  const original = (await getDoc(source)).data().workspace;
+  const changed = { ...original, products: [...original.products, { id: 'p2', name: 'Arroz' }] };
+  await assertSucceeds(setDoc(doc(member, 'userWorkspaces/owner'), { workspace: changed }, { merge: true }));
+  await assert.rejects(runTransaction(owner, async tx => {
+    const snap = await tx.get(source);
+    if (JSON.stringify(snap.data().workspace) !== JSON.stringify(original)) throw new Error('source changed');
+    tx.set(doc(owner, 'userWorkspaces/owner/migrations/workspace-map-v2'), { status: 'copied_and_verified' });
+  }), /source changed/);
+  assert.equal((await getDoc(doc(owner, 'userWorkspaces/owner/migrations/workspace-map-v2'))).exists(), false);
+  assert.equal((await getDoc(source)).data().workspace.products.length, 2);
+});
