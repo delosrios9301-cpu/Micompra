@@ -748,27 +748,34 @@ export function createWorkspaceStore({ onChange = () => {}, onStatus = () => {},
       }
     }
 
-    const latestSource = await getDoc(sourceRef);
-    const latestWorkspace = latestSource.exists() ? latestSource.data()?.workspace : null;
-    if (!latestWorkspace || stableJson(latestWorkspace) !== stableJson(originalWorkspace)) {
-      throw new Error('El espacio original cambió mientras se copiaban los datos. La copia no se marcó como completada. Vuelve a ejecutarla para incluir los cambios recientes.');
-    }
-
+    // Commit the verification marker only if the legacy source is unchanged at
+    // transaction commit time. Firestore retries this read/write transaction if
+    // an older client writes to the legacy document concurrently.
     const verifiedAt = new Date().toISOString();
-    await setDoc(doc(db, COLLECTION, targetWorkspaceId, 'migrations', 'workspace-map-v2'), {
-      migrationId: 'workspace-map-v2',
-      status: 'copied_and_verified',
-      sourceSchemaVersion: 2,
-      targetSchemaVersion: 3,
-      recordCount: records.length,
-      countsByType: groups.reduce((result, group) => {
-        result[group] = records.filter(record => record.type === group).length;
-        return result;
-      }, { profile: 1, deletedRecords: 1 }),
-      verifiedAt,
-      verifiedBy: user.uid,
-      sourceUpdatedAt: timestampToIso(sourceSnapshot.data()?.updatedAt),
-      note: 'Copia verificada. El documento original sigue siendo la fuente activa; no se realizó el cambio de lectura/escritura.'
+    const migrationRef = doc(db, COLLECTION, targetWorkspaceId, 'migrations', 'workspace-map-v2');
+    const countsByType = groups.reduce((result, group) => {
+      result[group] = records.filter(record => record.type === group).length;
+      return result;
+    }, { profile: 1, deletedRecords: 1 });
+    await runTransaction(db, async transaction => {
+      const current = await transaction.get(sourceRef);
+      const currentWorkspace = current.exists() ? current.data()?.workspace : null;
+      if (!currentWorkspace || stableJson(currentWorkspace) !== stableJson(originalWorkspace)) {
+        throw new Error('El espacio original cambió durante la migración. La copia no se marcó como verificada; vuelve a ejecutarla.');
+      }
+      transaction.set(migrationRef, {
+        migrationId: 'workspace-map-v2',
+        status: 'copied_and_verified',
+        sourceSchemaVersion: 2,
+        targetSchemaVersion: 3,
+        recordCount: records.length,
+        countsByType,
+        verifiedAt,
+        verifiedBy: user.uid,
+        sourceUpdatedAt: timestampToIso(current.data()?.updatedAt),
+        sourceDigest: stableJson(originalWorkspace),
+        note: 'Instantánea verificada transaccionalmente. El documento original continúa siendo la fuente activa; cualquier escritura legacy posterior requiere una nueva copia antes de activar records.'
+      });
     });
     return { recordCount: records.length, verifiedAt, status: 'copied_and_verified' };
   }
