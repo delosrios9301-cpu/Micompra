@@ -126,8 +126,13 @@ function icon(name, size = 20) {
 function safe(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 }
+function productCategoryForVisual(name, category = '') {
+  if (category || !name) return category;
+  const normalized = normalizeText(name);
+  return workspace.products.find(row => normalizeText(row.name) === normalized)?.category || '';
+}
 function productThumb(name, category = '', className = '') {
-  const visual = productVisualFor(name, category);
+  const visual = productVisualFor(name, productCategoryForVisual(name, category));
   return '<span class="product-thumb ' + className + '" data-photo-kind="' + visual.kind + '" aria-hidden="true"><img src="' + safe(visual.src) + '" alt="" width="44" height="44" loading="lazy" decoding="async"></span>';
 }
 const aisles = [
@@ -235,7 +240,7 @@ function renderPlanning() {
   const list = workspace.lists.find(row => row.id === selectedListId);
   if (list) {
     const progress = itemProgress(list);
-    const items = list.items.map(item => '<div class="list-item-row ' + (item.checked ? 'is-checked' : '') + '"><button class="check-circle ' + (item.checked ? 'checked' : '') + '" data-action="toggle-list-item" data-id="' + item.id + '" aria-label="Marcar producto">' + (item.checked ? icon('check', 14) : '') + '</button>' + productThumb(item.name) + '<div class="list-item-main"><strong>' + safe(item.name) + '</strong><small>' + safe(item.quantity) + ' ' + safe(item.unit || 'unidad') + (item.estimatedPrice ? ' · Estimado ' + money(item.quantity * item.estimatedPrice) : '') + '</small></div><span class="priority-dot priority-' + (item.priority || 'normal') + '"></span><button class="icon-button danger-ghost" data-action="remove-list-item" data-id="' + item.id + '" aria-label="Eliminar producto">' + icon('close', 15) + '</button></div>').join('');
+    const items = list.items.map(item => '<div class="list-item-row ' + (item.checked ? 'is-checked' : '') + '"><button class="check-circle ' + (item.checked ? 'checked' : '') + '" data-action="toggle-list-item" data-id="' + item.id + '" aria-label="Marcar producto">' + (item.checked ? icon('check', 14) : '') + '</button>' + productThumb(item.name, item.category) + '<div class="list-item-main"><strong>' + safe(item.name) + '</strong><small>' + safe(item.quantity) + ' ' + safe(item.unit || 'unidad') + (item.estimatedPrice ? ' · Estimado ' + money(item.quantity * item.estimatedPrice) : '') + '</small></div><span class="priority-dot priority-' + (item.priority || 'normal') + '"></span><button class="icon-button danger-ghost" data-action="remove-list-item" data-id="' + item.id + '" aria-label="Eliminar producto">' + icon('close', 15) + '</button></div>').join('');
     return '<div class="backline"><button class="back-button" data-action="back-lists">← Todas las listas</button><span class="status-chip ' + (list.status === 'completed' ? 'chip-done' : 'chip-open') + '">' + (list.status === 'completed' ? 'Completada' : 'En progreso') + '</span></div>' +
       '<div class="list-detail-heading"><div><span class="eyebrow">DETALLE DE LISTA</span><h1>' + safe(list.name) + '</h1><p>' + (list.plannedDate ? 'Compra prevista para ' + dateLabel(list.plannedDate) : 'Sin fecha definida') + (list.storeName ? ' · ' + safe(list.storeName) : '') + '</p></div><div class="list-progress-circle" style="--progress:' + progress.percent + '%"><strong>' + progress.percent + '%</strong></div></div>' +
       '<div class="surface-panel list-add-panel"><form data-form="list-item" class="inline-add-form"><label class="field grow"><span>Producto que necesitas</span><input name="name" placeholder="Ej. Naranja, tomate, lechuga" required maxlength="100">' + photoPreviewField() + '</label><label class="field qty-field"><span>Cantidad</span><input name="quantity" type="number" min="0.01" step="0.01" value="1" required></label><label class="field unit-field"><span>Unidad</span><input name="unit" value="unidad" maxlength="24"></label><button class="btn btn-primary add-inline-btn" type="submit">' + icon('plus', 16) + 'Añadir</button></form></div>' +
@@ -273,7 +278,7 @@ function renderShopping() {
   const draftFlags = readPurchaseDraftFlags();
   const storeSelect = '<select name="storeId">' + storeOptions(selectedPurchaseStoreId) + '</select>';
   const draftRows = purchaseDraft.map((item, index) => '<article class="draft-line b-bag-item shade' + (index % 4) + '" data-draft-id="' + safe(item.id) + '">' +
-    productThumb(item.name) + '<strong class="b-bag-name">' + safe(item.name) + '</strong><small>' + safe(item.unit) + '</small><strong class="draft-line-total" data-line-total="' + index + '">' + money(purchaseLineBreakdown(item).total) + '</strong><details class="b-bag-edit" data-edit-key="' + safe(item.id) + '" ' + (expandedBag.has(item.id) ? 'open' : '') + '><summary>Editar</summary><div class="draft-product-copy">' +
+    productThumb(item.name, item.category) + '<strong class="b-bag-name">' + safe(item.name) + '</strong><small>' + safe(item.unit) + '</small><strong class="draft-line-total" data-line-total="' + index + '">' + money(purchaseLineBreakdown(item).total) + '</strong><details class="b-bag-edit" data-edit-key="' + safe(item.id) + '" ' + (expandedBag.has(item.id) ? 'open' : '') + '><summary>Editar</summary><div class="draft-product-copy">' +
     '<div class="draft-quantity-control"><span>Cantidad</span><button type="button" class="draft-qty-button" data-action="draft-qty-minus" data-index="' + index + '" aria-label="Restar una unidad">−</button><input type="number" min="0.01" step="0.01" inputmode="decimal" aria-label="Cantidad de ' + safe(item.name) + '" data-draft-qty="' + index + '" value="' + item.quantity + '"><button type="button" class="draft-qty-button" data-action="draft-qty-plus" data-index="' + index + '" aria-label="Sumar una unidad">+</button></div>' +
     '<label class="draft-price-field"><span>Precio unitario</span><input type="number" min="0" step="0.01" inputmode="decimal" aria-label="Precio unitario de ' + safe(item.name) + '" data-draft-price="' + index + '" value="' + (Number(item.unitPrice) > 0 ? Number(item.unitPrice) : '') + '"></label><label class="draft-tax-field"><span>ITBMS</span><select data-draft-tax="' + index + '" aria-label="ITBMS de ' + safe(item.name) + '">' + itbmsOptions(item.taxRate ?? 0) + '</select></label>' +
     '<label class="draft-tax-included"><input type="checkbox" data-draft-tax-included="' + index + '" ' + (item.taxIncluded ? 'checked' : '') + '>Precio incluye ITBMS</label></div></details>' +
@@ -530,7 +535,7 @@ function modalHtml() {
     let inner = '';
     if (!editing) {
       const lines = (purchase.items || []).map(item =>
-        '<div class="saved-purchase-view-row"><div class="saved-product-media">' + productThumb(item.name) + '<div><strong>' + safe(item.name) + '</strong><small>' +
+        '<div class="saved-purchase-view-row"><div class="saved-product-media">' + productThumb(item.name, item.category) + '<div><strong>' + safe(item.name) + '</strong><small>' +
         safe(item.quantity) + ' ' + safe(item.unit || 'unidad') + ' × ' + money(item.unitPrice) + ' · ITBMS ' + (item.taxRate === undefined ? 'no desglosado' : (item.taxRate + '%')) + (item.taxIncluded ? ' incluido' : '') +
         (Number(item.discount) ? ' · descuento ' + money(item.discount) : '') + '</small></div></div><strong>' +
         money(purchaseLineBreakdown(item).total) + '</strong></div>'
@@ -611,7 +616,7 @@ function modalHtml() {
     body = '<form data-form="create-list"><label class="field"><span>Nombre de la lista</span><input name="name" required maxlength="80" placeholder="Ej. Compra quincenal"></label><div class="form-grid"><label class="field"><span>Fecha prevista</span><input name="plannedDate" type="date" value="' + today() + '"></label><label class="field"><span>Presupuesto estimado</span><input name="budget" type="number" min="0" step="0.01" placeholder="0.00"></label></div><label class="field"><span>Establecimiento (opcional)</span><select name="storeId">' + storeOptions() + '</select></label><label class="field"><span>Notas</span><textarea name="notes" rows="2" placeholder="Detalles de esta compra"></textarea></label><button class="btn btn-primary btn-wide" type="submit">Crear lista ' + icon('arrow', 15) + '</button></form>';
   } else if (modalName === 'new-product') {
     title = 'Añadir producto al catálogo';
-    body = '<form data-form="create-product"><label class="field"><span>Nombre del producto</span><input name="name" required maxlength="100" placeholder="Ej. Arroz integral"></label><div class="form-grid"><label class="field"><span>Categoría</span><input name="category" maxlength="50" placeholder="Alimentos"></label><label class="field"><span>Unidad habitual</span><input name="unit" maxlength="24" value="unidad"></label><label class="field"><span>ITBMS</span><select name="taxRate">' + itbmsOptions('auto', true) + '</select></label></div><p class="modal-description">La tasa automática es una sugerencia según el tipo de producto. Puedes cambiarla.</p><button class="btn btn-primary btn-wide" type="submit">Guardar producto</button></form>';
+    body = '<form data-form="create-product"><label class="field"><span>Nombre del producto</span><input name="name" required maxlength="100" placeholder="Ej. Arroz integral"></label>' + photoPreviewField() + '<div class="form-grid"><label class="field"><span>Categoría</span><input name="category" maxlength="50" placeholder="Alimentos"></label><label class="field"><span>Unidad habitual</span><input name="unit" maxlength="24" value="unidad"></label><label class="field"><span>ITBMS</span><select name="taxRate">' + itbmsOptions('auto', true) + '</select></label></div><p class="modal-description">La tasa automática es una sugerencia según el tipo de producto. Puedes cambiarla.</p><button class="btn btn-primary btn-wide" type="submit">Guardar producto</button></form>';
   } else if (modalName === 'edit-product-tax') {
     const product = workspace.products.find(row => row.id === modalData.id);
     if (!product) return '';
@@ -622,7 +627,7 @@ function modalHtml() {
     body = '<form data-form="create-store"><label class="field"><span>Nombre</span><input name="name" required maxlength="80" placeholder="Nombre del comercio"></label><label class="field"><span>Ubicación o sucursal (opcional)</span><input name="location" maxlength="100" placeholder="Zona o sucursal"></label><button class="btn btn-primary btn-wide" type="submit">Guardar establecimiento</button></form>';
   } else if (modalName === 'new-inventory') {
     title = 'Añadir al inventario';
-    body = '<form data-form="create-inventory"><label class="field"><span>Producto</span><input name="name" required maxlength="100" placeholder="Ej. Detergente"></label><div class="form-grid"><label class="field"><span>Categoría</span><input name="category" maxlength="50" placeholder="Limpieza"></label><label class="field"><span>Unidad</span><input name="unit" maxlength="24" value="unidad"></label><label class="field"><span>Existencia inicial</span><input name="quantity" type="number" min="0" step="0.01" value="0" required></label><label class="field"><span>Mínimo de existencias</span><input name="minimum" type="number" min="0" step="0.01" value="1"></label></div><div class="form-grid"><label class="field"><span>Ubicación</span><input name="location" maxlength="60" placeholder="Despensa, baño..."></label><label class="field"><span>Fecha de vencimiento</span><input name="expiryDate" type="date"></label></div><button class="btn btn-primary btn-wide" type="submit">Guardar en inventario</button></form>';
+    body = '<form data-form="create-inventory"><label class="field"><span>Producto</span><input name="name" required maxlength="100" placeholder="Ej. Detergente"></label>' + photoPreviewField() + '<div class="form-grid"><label class="field"><span>Categoría</span><input name="category" maxlength="50" placeholder="Limpieza"></label><label class="field"><span>Unidad</span><input name="unit" maxlength="24" value="unidad"></label><label class="field"><span>Existencia inicial</span><input name="quantity" type="number" min="0" step="0.01" value="0" required></label><label class="field"><span>Mínimo de existencias</span><input name="minimum" type="number" min="0" step="0.01" value="1"></label></div><div class="form-grid"><label class="field"><span>Ubicación</span><input name="location" maxlength="60" placeholder="Despensa, baño..."></label><label class="field"><span>Fecha de vencimiento</span><input name="expiryDate" type="date"></label></div><button class="btn btn-primary btn-wide" type="submit">Guardar en inventario</button></form>';
   } else if (modalName === 'edit-budget') {
     title = 'Presupuesto mensual';
     body = '<form data-form="update-budget"><p class="modal-description">Define cuánto deseas destinar a tus compras y gastos durante ' + safe(monthLabel()) + '.</p><label class="field"><span>Presupuesto del mes</span><input name="amount" type="number" min="0" step="0.01" value="' + currentBudget(workspace) + '" required></label><button class="btn btn-primary btn-wide" type="submit">Guardar presupuesto</button></form>';
@@ -1428,13 +1433,15 @@ root.addEventListener('click', event => {
 });
 root.addEventListener('submit', handleSubmit);
 root.addEventListener('input', event => {
-  if (event.target.matches('input[name="name"]')) {
-    const preview = event.target.closest('form')?.querySelector('[data-photo-preview]');
+  if (event.target.matches('input[name="name"], input[name="category"]')) {
+    const form = event.target.closest('form');
+    const preview = form?.querySelector('[data-photo-preview]');
     if (preview) {
-      const name = event.target.value.trim();
+      const name = form.querySelector('input[name="name"]')?.value.trim();
+      const category = productCategoryForVisual(name, form.querySelector('input[name="category"]')?.value);
       preview.hidden = !name;
-      const imageKind = name ? productVisualFor(name).kind : '';
-      preview.innerHTML = name ? productThumb(name) + '<small>' + ({ photo: 'Imagen automática de referencia', approximate: 'Imagen similar · misma categoría', generic: 'Imagen genérica · producto sin identificar' }[imageKind]) + '</small>' : '';
+      const imageKind = name ? productVisualFor(name, category).kind : '';
+      preview.innerHTML = name ? productThumb(name, category) + '<small>' + ({ photo: 'Imagen automática de referencia', approximate: 'Imagen de referencia · producto similar', generic: 'Imagen genérica · producto sin identificar' }[imageKind]) + '</small>' : '';
     }
   }
   if (event.target.closest('form[data-form="edit-saved-purchase"]')) {

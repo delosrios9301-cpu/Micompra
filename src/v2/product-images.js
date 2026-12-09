@@ -1,3 +1,5 @@
+import { typeCutouts } from './product-cutouts.js';
+
 // Enrichment is visual only. Do not use an alias, category or typo match as a product ID.
 const PHOTOS = Object.freeze({
   naranja: new URL('./assets/producto-naranja.webp', import.meta.url).href,
@@ -126,6 +128,29 @@ export function productImageFor(name) {
 
 // A design cue, not an ID match. No typed text, image URL or identifier is
 // transmitted, persisted, or interpreted as a path.
+// Prioritize the meaning of the whole product (not its flavor or ingredient).
+// Accept brand prefixes for distinctive types; never do this for bare "pasta".
+const types = [
+  ['toothpaste', 'care', /\b(?:dentifricos?|toothpastes?|(?:past[as]+|cremas?|geles?)\s+(?:(?:de|para)\s+(?:(?:los|lavar(?:se)? los)\s+)?dient(?:es?|s)|dent[aá]l(?:es)?|dentl)|dental\s+(?:pasta|crema))\b/u],
+  ['tomato-paste', 'pantry', /\b(?:pastas?|pures?|concentrados?)\s+(?:de\s+)?tomat(?:es?)\b/u],
+  ['fettuccine', 'pantry', /\b(?:f[ei]t{1,2}[uo](?:c{1,2}h?|ch)in[ei]s?|tallarines?\s+planos?)\b/u],
+  ['spaghetti', 'pantry', /\b(?:s?pagu?etis?|espague?tis?|spagh?ett?is?)\b/u],
+  ['pasta', 'pantry', /^(?:pasta(?:s)?(?:\s+(?:seca|corta|larga|integral|alimenticia|de trigo|de s[eé]mola)\b.*)?$|macarron(?:es)?\b|fideos?\b|penne\b|fusilli\b|coditos?\b|lasa[nñ]as?\b|linguine\b|pasta\s+(?:barilla|doria|roma|la moderna)\b)/u],
+  ['oil', 'pantry', /^aceites?(?:\s+(?:de\s+)?(?:oliva|girasol|soja|soya|canola|maiz|vegetal|coco)\b.*|\s+extra virgen\b.*)?$/u],
+  ['shampoo', 'care', /^(?:champu(?:s|es)?|shamp[oo]+|champoo|acondicionador)(?:\b|$)/u],
+  ['bleach', 'cleaning', /^(?:cloro|lejia|blanqueador)(?:\b|$)/u],
+  ['coffee', 'pantry', /^(?:cafe(?:s)?)(?!\s+(?:con leche|listo|frio))(?:\b|$)/u],
+  ['flour', 'pantry', /^harinas?(?:\b|$)/u]
+];
+function matchedType(name) {
+  // A standalone short quantity is already removed. Ignore punctuation near words,
+  // but don't interpret a URL, file path or markup as a product description.
+  if (/[<>/\\]/u.test(name)) return null;
+  const label = name.replace(/[^a-z0-9 ]+/gu, ' ').trim().replace(/\s+/gu, ' ');
+  if (/\b(?:pintura|masilla|electrodos?|soldadura|zapatos?)\b/u.test(label)) return null;
+  return types.find(([, , rule]) => rule.test(label)) ?? null;
+}
+
 function likelyCutout(name) {
   if (/^(?:jugos?|zumos?|nectar)(?:\s|$)/u.test(name)) return 'jugo';
   if (/^jabon(?:es)?(?:\s+(?:para manos|de manos|corporal|de tocador|en barra|aroma|neutro|liquido)(?:\s|$)|$)/u.test(name)) return 'jabon';
@@ -138,6 +163,8 @@ export function productVisualFor(name, category = '') {
   const { normalized, bare } = candidates(name);
   const photo = exact.get(normalized) ?? exact.get(bare);
   if (photo) return { kind: 'photo', key: photo.key, category: photo.category, src: PHOTOS[photo.key] };
+  const type = matchedType(bare);
+  if (type) return { kind: 'approximate', key: type[0], category: type[1], src: typeCutouts[type[0]] };
   const inferred = fuzzySingle(bare);
   if (inferred) {
     return { kind: 'approximate', key: inferred.key, category: inferred.category, src: PHOTOS[inferred.key] };

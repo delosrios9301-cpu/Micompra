@@ -250,7 +250,7 @@
 }
 .estanteria-app .product-photo-preview[hidden]{display:none}
 .estanteria-app .product-photo-preview{color:var(--muted)}
-.estanteria-app .product-thumb{background:var(--pale);color:var(--brand-text);border-color:var(--line)}
+.estanteria-app .product-thumb{background:transparent;color:var(--brand-text);border:0;box-shadow:none}
 .estanteria-app .auth-brand .brand-name{color:var(--ink)}
 .estanteria-app .auth-brand .brand-name span,.estanteria-app .auth-links button{color:var(--brand-text)}
 .estanteria-app .app-footer{color:var(--muted)}
