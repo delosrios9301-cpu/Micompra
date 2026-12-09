@@ -1,6 +1,7 @@
 import { addStock, readDraftFlags, writeDraftFlags, forgetDraftFlags } from './purchase-integrity.js';
 import './styles.css';
-import { productImageFor } from './product-images.js';
+import './estanteria.css';
+import { productVisualFor } from './product-images.js';
 import { comparePaidPrices } from './price-comparison.js';
 import { createWorkspaceStore } from './store.js';
 import { validateWorkspaceBackup, backupSummary } from './backup.js';
@@ -21,6 +22,8 @@ let authMode = 'signin';
 let authReady = false;
 let purchaseDraft = [];
 let purchaseSaving = false;
+let expandPurchaseForm = false;
+let expandedBag = new Set();
 let selectedPurchaseStoreId = '';
 let selectedPurchaseDate = '';
 const draftFlagMemory = new Map();
@@ -39,11 +42,12 @@ function renderUnlessDraftEditing() {
   // No recrear los campos del diálogo mientras se escribe una corrección.
   // Si otro dispositivo cambia la compra, la transacción detecta el conflicto.
   if (modalName === 'saved-purchase' && modalData.mode === 'edit') return;
-  if (!document.activeElement?.matches?.('[data-draft-price], [data-draft-qty]')) render();
+  if (!document.activeElement?.closest?.('[data-draft-price], [data-draft-qty], form[data-form="purchase-line"], form[data-form="catalog-list"]')) render();
 }
 
 let toastTimer = null;
 let searchValue = '';
+let aisleFilter = 'all';
 let planningFilter = 'all';
 let inventoryFilter = 'all';
 let activityModule = '';
@@ -52,22 +56,6 @@ let accessUsers = [];
 let accessUsersLoading = false;
 let clientDevices = [];
 let clientDevicesLoading = false;
-
-const nav = [
-  { id: 'inicio', label: 'Inicio', icon: 'home' },
-  { id: 'planificar', label: 'Planificar', icon: 'calendar' },
-  { id: 'comprar', label: 'Comprar', icon: 'cart' },
-  { id: 'inventario', label: 'Inventario', icon: 'box' },
-  { id: 'finanzas', label: 'Finanzas', icon: 'wallet' },
-  { id: 'actividad', label: 'Actividad', icon: 'clock' }
-];
-
-const secondary = [
-  { id: 'catalogo', label: 'Catálogo', icon: 'grid' },
-  { id: 'establecimientos', label: 'Establecimientos', icon: 'store' },
-  { id: 'reportes', label: 'Reportes', icon: 'chart' },
-  { id: 'configuracion', label: 'Configuración', icon: 'settings' }
-];
 
 const icons = {
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
@@ -101,11 +89,28 @@ function icon(name, size = 20) {
 function safe(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 }
-function productThumb(name) {
-  const image = productImageFor(name);
-  return '<span class="product-thumb" aria-hidden="true">' + (image
-    ? '<img src="' + safe(image) + '" alt="" width="44" height="44" loading="lazy" decoding="async">'
-    : icon('box', 19)) + '</span>';
+function productThumb(name, category = '', className = '') {
+  const visual = productVisualFor(name, category);
+  return '<span class="product-thumb ' + className + '" data-photo-kind="' + visual.kind + '" aria-hidden="true"><img src="' + safe(visual.src) + '" alt="" width="44" height="44" loading="lazy" decoding="async"></span>';
+}
+const aisles = [
+  { id: 'produce', title: 'Frutas y verduras', image: 'Lechuga' },
+  { id: 'cool', title: 'Refrigerados', image: 'Huevos' },
+  { id: 'pantry', title: 'Despensa', image: 'Pan artesanal' },
+  { id: 'cleaning', title: 'Limpieza', image: 'Detergente líquido' },
+  { id: 'other', title: 'Otros', image: '' }
+];
+function aisleFor(row) {
+  const type = productVisualFor(row.name, row.category).category;
+  const declared = normalizeText(row.category);
+  if (/frut|verdur|vegetal|hortaliz/.test(declared)) return 'produce';
+  if (/refrig|congel|lacte|carn|proteina/.test(declared)) return 'cool';
+  if (/despensa|abarrote|grano|panader|conserv|salsa/.test(declared)) return 'pantry';
+  if (/limpieza|aseo del hogar/.test(declared)) return 'cleaning';
+  return ({ produce: 'produce', dairy: 'cool', protein: 'cool', chilled: 'cool', pantry: 'pantry', bakery: 'pantry', cleaning: 'cleaning' })[type] || 'other';
+}
+function sceneThumb(name, className) {
+  return '<img class="cut ' + className + '" src="' + safe(productVisualFor(name).src) + '" alt="" width="190" height="190" decoding="async">';
 }
 function photoPreviewField() {
   return '<span class="product-photo-preview" data-photo-preview hidden aria-live="polite"></span>';
@@ -159,73 +164,35 @@ function sectionHeading(eyebrow, title, description, action, label) {
   return '<div class="page-heading"><div><span class="eyebrow">' + safe(eyebrow) + '</span><h1>' + safe(title) + '</h1><p>' + safe(description) + '</p></div>' +
     (action ? '<button class="btn btn-primary" data-action="' + action + '">' + icon('plus', 16) + safe(label || 'Nuevo') + '</button>' : '') + '</div>';
 }
-function navButton(item, mobile = false) {
-  return '<button class="nav-link ' + (currentView === item.id ? 'active' : '') + '" data-action="navigate" data-view="' + item.id + '" aria-current="' + (currentView === item.id ? 'page' : 'false') + '">' +
-    icon(item.icon, 19) + '<span>' + item.label + '</span></button>';
-}
-function sidebar() {
-  return '<aside class="sidebar"><a class="brand" href="#" data-action="navigate" data-view="inicio"><span class="brand-mark">' + icon('leaf', 23) + '</span><span class="brand-name">mi<span>compra</span></span></a>' +
-    '<div class="workspace-label">ESPACIO PERSONAL</div><nav class="side-nav">' + nav.map(item => navButton(item)).join('') + '</nav>' +
-    '<div class="side-divider"></div><div class="workspace-label">HERRAMIENTAS</div><nav class="side-nav side-tools">' + secondary.map(item => navButton(item)).join('') + '</nav>' +
-    '<div class="sidebar-footer"><div class="side-avatar">' + initials(store.getUser()?.email) + '</div><div class="side-user"><strong>' + safe(store.getUser()?.email || 'Espacio local') + '</strong><small>' + (store.getUser() ? 'Cuenta activa' : 'Sin iniciar sesión') + '</small></div><button class="icon-button side-account" data-action="open-auth" aria-label="Cuenta">' + icon('settings', 17) + '</button></div></aside>';
-}
 function mobileNav() {
-  const items = nav.slice(0, 4);
-  return '<nav class="mobile-nav">' + items.map(item => navButton(item, true)).join('') +
-    '<button class="nav-link ' + (['mas', 'actividad', 'finanzas', ...secondary.map(row => row.id)].includes(currentView) ? 'active' : '') + '" data-action="navigate" data-view="mas">' + icon('menu', 19) + '<span>Más</span></button></nav>';
+  const items = [
+    ['inicio', 'Explorar', 'grid'],
+    ['inventario', 'En casa', 'home'],
+    ['comprar', 'Bolsa', 'cart'],
+    ['actividad', 'Historial', 'clock']
+  ];
+  return '<nav class="mobile-nav b-bottom" aria-label="Navegación principal">' + items.map(([id, label, glyph]) =>
+    '<button class="nav-link ' + (currentView === id || (id === 'inicio' && currentView === 'catalogo') ? 'active' : '') + '" data-action="navigate" data-view="' + id + '" aria-current="' + (currentView === id ? 'page' : 'false') + '">' +
+    icon(glyph, 18) + '<span>' + label + '</span>' + (id === 'comprar' && purchaseDraft.length ? '<b class="b-nav-count" aria-label="' + purchaseDraft.length + ' productos en la bolsa">' + purchaseDraft.length + '</b>' : '') + '</button>').join('') + '</nav>';
 }
 function statusLabel() {
   const value = store.getStatus();
   const online = value === 'Sincronizado con Firebase' || value === 'Sincronizado';
   return '<span role="status" class="sync-status ' + (online ? 'is-online' : 'is-pending') + '"><i></i>' + safe(value) + '</span>';
 }
-function pageTitle() {
-  const item = [...nav, ...secondary, { id: 'mas', label: 'Más herramientas' }].find(row => row.id === currentView);
-  return item?.label || 'Inicio';
-}
 function renderDashboard() {
-  const now = new Date();
-  const month = monthKey(now);
-  const spending = monthSpending(workspace, month);
-  const budget = currentBudget(workspace, month);
-  const balance = budget - spending.total;
-  const alerts = inventoryAlerts(workspace.inventory, now);
-  const openLists = workspace.lists.filter(list => list.status !== 'completed');
-  const purchaseCount = workspace.purchases.length;
-  const budgetPercent = budget > 0 ? Math.min(100, Math.round(spending.total / budget * 100)) : 0;
-  const months = Array.from({ length: 6 }, (_, index) => {
-    const d = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
-    const key = monthKey(d);
-    return { key, label: d.toLocaleDateString('es-PA', { month: 'short' }).replace('.', ''), total: monthSpending(workspace, key).total };
-  });
-  const maxSpend = Math.max(1, ...months.map(row => row.total));
-  const chart = months.map(row => '<div class="chart-column"><strong>' + money(row.total) + '</strong><div class="chart-track"><i style="height:' + Math.max(4, row.total / maxSpend * 100) + '%"></i></div><span>' + safe(row.label) + '</span></div>').join('');
-  const latest = workspace.activity.slice(0, 4);
-  const alertCount = alerts.low.length + alerts.empty.length + alerts.expiring.length + alerts.expired.length;
-  const alertText = alertCount ? alertCount + ' elemento(s) requieren atención' : 'Inventario bajo control';
-  const listPreview = openLists.slice(0, 3).map(list => {
-    const progress = itemProgress(list);
-    return '<button class="list-preview" data-action="open-list" data-id="' + list.id + '"><span class="list-preview-icon">' + icon('calendar', 17) + '</span><span class="list-preview-copy"><strong>' + safe(list.name) + '</strong><small>' + progress.done + ' de ' + progress.total + ' productos</small></span><span class="mini-progress"><i style="width:' + progress.percent + '%"></i></span>' + icon('chevron', 16) + '</button>';
-  }).join('');
-  const activityPreview = latest.map(row => '<div class="activity-preview"><span class="activity-dot"></span><div><strong>' + safe(row.description) + '</strong><small>' + dateLabel(String(row.createdAt || '').slice(0, 10)) + ' · ' + safe(row.module) + '</small></div></div>').join('');
-  const activeList = openLists[0];
-  return sectionHeading('RESUMEN DEL HOGAR', 'Tu compra, al día', 'Retoma tu lista, revisa tus gastos y compara compras guardadas.', null, '') +
-    '<div class="home-v3-layout"><div class="home-v3-main"><section class="welcome-hero"><div class="welcome-copy"><span class="hero-kicker">A UN TOQUE</span><h2>' + safe(activeList?.name || 'Prepara tu próxima compra') + '</h2><p>' + (activeList ? itemProgress(activeList).total + ' productos en tu lista' : 'Crea una lista o registra directamente una compra.') + '</p><div class="hero-actions">' +
-    (activeList ? '<button class="btn btn-light" data-action="open-list" data-id="' + safe(activeList.id) + '">Retomar lista</button>' : '<button class="btn btn-light" data-action="new-list">' + icon('plus', 16) + 'Crear lista</button>') +
-    '<button class="btn btn-hero-ghost" data-action="navigate" data-view="comprar">' + (purchaseDraft.length ? 'Continuar compra' : 'Ir a Comprar') + ' ' + icon('arrow', 15) + '</button></div></div></section>' +
-    '<div class="section-intro"><div><span class="eyebrow">RESUMEN DEL MES</span><h2>' + safe(monthLabel(month)) + '</h2></div><span class="subtle-text">Actualizado con tus registros</span></div>' +
-    '<section class="metric-grid"><article class="metric-card metric-green"><div class="metric-icon">' + icon('wallet', 19) + '</div><span>Gasto registrado</span><strong>' + money(spending.total) + '</strong><small>' + spending.purchaseCount + ' compras · ' + spending.expenseCount + ' gastos adicionales</small></article>' +
-    '<article class="metric-card"><div class="metric-icon">' + icon('chart', 19) + '</div><span>Presupuesto disponible</span><strong>' + (budget ? money(balance) : '—') + '</strong><small>' + (budget ? money(budget) + ' asignados este mes' : 'Configura tu presupuesto mensual') + '</small></article>' +
-    '<article class="metric-card"><div class="metric-icon">' + icon('calendar', 19) + '</div><span>Listas por completar</span><strong>' + openLists.length + '</strong><small>' + workspace.lists.length + ' listas creadas en total</small></article>' +
-    '<article class="metric-card ' + (alertCount ? 'metric-warning' : '') + '"><div class="metric-icon">' + icon('box', 19) + '</div><span>Alertas de inventario</span><strong>' + alertCount + '</strong><small>' + safe(alertText) + '</small></article></section></div><div class="home-v3-side">' + renderPriceComparison() + '</div></div>' +
-    '<div class="dashboard-grid"><section class="surface-panel spending-panel"><div class="panel-heading"><div><span class="eyebrow">HÁBITOS DE GASTO</span><h3>Tu evolución</h3></div><span class="period-chip">6 meses</span></div><div class="spend-summary"><strong>' + money(spending.total) + '</strong><span>Este mes</span></div><div class="spending-chart">' + chart + '</div>' +
-    (budget ? '<div class="budget-track"><div><span>Uso del presupuesto</span><strong>' + budgetPercent + '%</strong></div><i><b style="width:' + budgetPercent + '%"></b></i></div>' : '<p class="panel-footnote">Define un presupuesto para medir tu avance mensual.</p>') + '</section>' +
-    '<section class="surface-panel lists-panel"><div class="panel-heading"><div><span class="eyebrow">PLANIFICACIÓN</span><h3>Listas activas</h3></div><button class="text-action" data-action="navigate" data-view="planificar">Ver todas ' + icon('arrow', 14) + '</button></div>' +
-    (listPreview || '<div class="panel-empty"><span>' + icon('calendar', 22) + '</span><strong>Sin listas pendientes</strong><small>Crea una lista para organizar tu próxima compra.</small></div>') + '</section>' +
-    '<section class="surface-panel alerts-panel"><div class="panel-heading"><div><span class="eyebrow">INVENTARIO</span><h3>Atención en casa</h3></div><button class="text-action" data-action="navigate" data-view="inventario">Ver inventario ' + icon('arrow', 14) + '</button></div>' +
-    '<div class="alert-row"><span class="alert-symbol alert-red">' + icon('box', 17) + '</span><div><strong>' + alerts.empty.length + ' agotados</strong><small>Productos sin existencias</small></div></div><div class="alert-row"><span class="alert-symbol alert-amber">' + icon('filter', 17) + '</span><div><strong>' + alerts.low.length + ' con stock bajo</strong><small>Por debajo del mínimo configurado</small></div></div><div class="alert-row"><span class="alert-symbol alert-blue">' + icon('clock', 17) + '</span><div><strong>' + (alerts.expiring.length + alerts.expired.length) + ' por vencer o vencidos</strong><small>Revisa las fechas de tus productos</small></div></div></section>' +
-    '<section class="surface-panel activity-panel"><div class="panel-heading"><div><span class="eyebrow">ÚLTIMOS MOVIMIENTOS</span><h3>Actividad reciente</h3></div><button class="text-action" data-action="navigate" data-view="actividad">Historial ' + icon('arrow', 14) + '</button></div>' +
-    (activityPreview || '<div class="panel-empty"><span>' + icon('clock', 22) + '</span><strong>Aún no hay actividad</strong><small>Las operaciones que registres aparecerán aquí.</small></div>') + '</section></div>';
+  const active = workspace.lists.find(row => row.status !== 'completed');
+  const counts = workspace.products.filter(row => row.active !== false).reduce((result, row) => {
+    const key = aisleFor(row); result[key] = (result[key] || 0) + 1; return result;
+  }, {});
+  const visible = aisles.filter(aisle => aisle.id !== 'other' || counts.other);
+  return '<section class="b-editorial"><div><div class="b-kicker">TU MERCADO / ESTA SEMANA</div><h1>De la<br>estantería<br>a tu bolsa.</h1><p>Explora, añade y revisa lo que ya tienes en casa.</p><button class="btn btn-primary primary" data-action="open-aisle" data-aisle="all">Explorar productos ' + icon('arrow', 14) + '</button></div>' +
+    sceneThumb('Banano', 'fruit-1') + sceneThumb('Naranja', 'fruit-2') + sceneThumb('Lechuga', 'fruit-3') + '</section>' +
+    '<h2 class="b-section-title">Explora por pasillo</h2><div class="b-aisles">' + visible.map((aisle, i) => '<button class="shade' + (i % 4) + '" data-action="open-aisle" data-aisle="' + aisle.id + '">' + sceneThumb(aisle.image, '') + '<b>' + aisle.title + '</b><small>' + (counts[aisle.id] || 0) + ' producto' + (counts[aisle.id] === 1 ? '' : 's') + '</small></button>').join('') + '</div>' +
+    '<section class="b-brief" aria-label="Listas de compra"><div><b>' + safe(active?.name || 'Tu próxima compra') + '</b><p>' + (active ? itemProgress(active).total + (itemProgress(active).total === 1 ? ' producto en tu lista' : ' productos en tu lista') : 'Organiza lo que necesitas antes de salir.') + '</p></div>' +
+    (active ? '<button class="btn btn-secondary pill" data-action="open-list" data-id="' + safe(active.id) + '">Retomar lista</button>' : '<button class="btn btn-secondary pill" data-action="new-list">Crear lista</button>') +
+    (purchaseDraft.length ? '<button class="btn btn-primary primary" data-action="navigate" data-view="comprar">Continuar bolsa</button>' : '') + '</section>' +
+    renderPriceComparison();
 }
 function renderPlanning() {
   const list = workspace.lists.find(row => row.id === selectedListId);
@@ -268,39 +235,40 @@ function purchaseTaxSummary(items) {
 function renderShopping() {
   const draftFlags = readPurchaseDraftFlags();
   const storeSelect = '<select name="storeId">' + storeOptions(selectedPurchaseStoreId) + '</select>';
-  const draftRows = purchaseDraft.map((item, index) => '<div class="draft-line">' + productThumb(item.name) + '<div class="draft-product-copy"><strong>' + safe(item.name) + '</strong><div class="draft-quantity-control"><span>Cantidad</span><button type="button" class="draft-qty-button" data-action="draft-qty-minus" data-index="' + index + '" aria-label="Restar una unidad">−</button><input type="number" min="0.01" step="1" inputmode="decimal" aria-label="Cantidad de ' + safe(item.name) + '" data-draft-qty="' + index + '" value="' + item.quantity + '"><button type="button" class="draft-qty-button" data-action="draft-qty-plus" data-index="' + index + '" aria-label="Sumar una unidad">+</button><small>' + safe(item.unit) + '</small></div><label class="draft-price-field"><span>Precio unitario</span><input type="number" min="0" step="0.01" inputmode="decimal" placeholder="" aria-label="Precio unitario de ' + safe(item.name) + '" data-draft-price="' + index + '" value="' + (Number(item.unitPrice) > 0 ? Number(item.unitPrice) : '') + '"></label><label class="draft-tax-field"><span>ITBMS</span><select data-draft-tax="' + index + '" aria-label="ITBMS de ' + safe(item.name) + '">' + itbmsOptions(item.taxRate ?? 0) + '</select></label>' +
-    '<label class="draft-tax-included"><input type="checkbox" data-draft-tax-included="' + index + '" ' + (item.taxIncluded ? 'checked' : '') + '>Precio incluye ITBMS</label></div><strong class="draft-line-total" data-line-total="' + index + '">' + money(purchaseLineBreakdown(item).total) + '</strong><button class="icon-button danger-ghost" data-action="remove-draft-line" data-index="' + index + '" aria-label="Quitar ' + safe(item.name) + '">' + icon('close', 15) + '</button></div>').join('');
+  const draftRows = purchaseDraft.map((item, index) => '<article class="draft-line b-bag-item shade' + (index % 4) + '" data-draft-id="' + safe(item.id) + '">' +
+    productThumb(item.name) + '<strong class="b-bag-name">' + safe(item.name) + '</strong><small>' + safe(item.unit) + '</small><strong class="draft-line-total" data-line-total="' + index + '">' + money(purchaseLineBreakdown(item).total) + '</strong><details class="b-bag-edit" data-edit-key="' + safe(item.id) + '" ' + (expandedBag.has(item.id) ? 'open' : '') + '><summary>Editar</summary><div class="draft-product-copy">' +
+    '<div class="draft-quantity-control"><span>Cantidad</span><button type="button" class="draft-qty-button" data-action="draft-qty-minus" data-index="' + index + '" aria-label="Restar una unidad">−</button><input type="number" min="0.01" step="0.01" inputmode="decimal" aria-label="Cantidad de ' + safe(item.name) + '" data-draft-qty="' + index + '" value="' + item.quantity + '"><button type="button" class="draft-qty-button" data-action="draft-qty-plus" data-index="' + index + '" aria-label="Sumar una unidad">+</button></div>' +
+    '<label class="draft-price-field"><span>Precio unitario</span><input type="number" min="0" step="0.01" inputmode="decimal" aria-label="Precio unitario de ' + safe(item.name) + '" data-draft-price="' + index + '" value="' + (Number(item.unitPrice) > 0 ? Number(item.unitPrice) : '') + '"></label><label class="draft-tax-field"><span>ITBMS</span><select data-draft-tax="' + index + '" aria-label="ITBMS de ' + safe(item.name) + '">' + itbmsOptions(item.taxRate ?? 0) + '</select></label>' +
+    '<label class="draft-tax-included"><input type="checkbox" data-draft-tax-included="' + index + '" ' + (item.taxIncluded ? 'checked' : '') + '>Precio incluye ITBMS</label></div></details>' +
+    '<button class="icon-button danger-ghost b-bag-remove" data-action="remove-draft-line" data-index="' + index + '" aria-label="Quitar ' + safe(item.name) + '">' + icon('close', 15) + '</button></article>').join('');
   const draftTotal = computePurchaseTotal(purchaseDraft);
-  const history = workspace.purchases.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).map(item =>
-    '<article class="purchase-history-row"><span class="entity-symbol symbol-green">' + icon('cart', 18) + '</span><div class="entity-copy"><strong>' + safe(item.storeName || 'Compra sin establecimiento') + '</strong><small>' + dateLabel(item.date) + ' · ' + item.items.length + ' productos · ' + (item.paid ? 'Pagada' : 'Pendiente de pago') + '</small></div><strong class="purchase-total">' + money(item.total) + '</strong><button class="btn btn-secondary btn-small purchase-open-button" data-action="open-saved-purchase" data-id="' + safe(item.id) + '" type="button" aria-label="Abrir la compra de ' + safe(item.storeName || 'sin establecimiento') + '">Ver y editar</button></article>'
-  ).join('');
-  return sectionHeading('REGISTRA LO QUE REALMENTE COMPRASTE', 'Comprar', 'Introduce los importes de tu recibo. Los precios siempre los escribes tú.', null, '') +
-    '<div class="buy-layout"><section class="surface-panel purchase-builder"><div class="panel-heading"><div><span class="eyebrow">NUEVA OPERACIÓN</span><h3>Detalle de compra</h3></div><span class="step-chip">01 · Registro</span></div>' +
-    '<div class="form-grid"><label class="field"><span>Establecimiento</span>' + storeSelect + '</label><label class="field"><span>Fecha de compra</span><input id="purchase-date" type="date" value="' + (selectedPurchaseDate || today()) + '"></label></div>' +
+  return sectionHeading('DE TU ESTANTERÍA A LA BOLSA', 'Tu bolsa', purchaseDraft.length + ' productos · Introduce los importes de tu recibo.', null, '') +
+    '<div class="b-basket"><div class="draft-list"><div class="b-board">' + draftRows + '</div>' + (draftRows ? '' : '<p class="draft-empty">Todavía no has añadido productos a la bolsa.</p>') + '</div>' +
+    '<div class="form-grid b-bag-meta"><label class="field"><span>Establecimiento</span>' + storeSelect + '</label><label class="field"><span>Fecha de compra</span><input id="purchase-date" type="date" value="' + (selectedPurchaseDate || today()) + '"></label></div>' +
+    '<details class="b-add details-card" ' + (!purchaseDraft.length || expandPurchaseForm ? 'open' : '') + '><summary>Añadir producto por nombre</summary><section class="surface-panel purchase-builder"><div class="panel-heading"><div><span class="eyebrow">NUEVA OPERACIÓN</span><h3>Detalle de compra</h3></div><span class="step-chip">01 · Registro</span></div>' +
     '<form data-form="purchase-line" class="purchase-line-form"><div class="form-grid purchase-fields"><label class="field span-two"><span>Producto</span><input name="name" list="purchase-catalog-names" placeholder="Ej. Naranja, tomate, lechuga" maxlength="100" required>' + photoPreviewField() + '<datalist id="purchase-catalog-names">' + workspace.products.filter(row => row.active !== false).map(row => '<option value="' + safe(row.name) + '"></option>').join('') + '</datalist></label><label class="field"><span>Cantidad</span><input name="quantity" type="number" min="0.01" step="0.01" value="1" required></label><label class="field"><span>Unidad</span><input name="unit" value="unidad" maxlength="24"></label><label class="field"><span>Precio unitario</span><input name="unitPrice" type="number" min="0" step="0.01" placeholder="0.00" required></label><label class="field"><span>Descuento total</span><input name="discount" type="number" min="0" step="0.01" value="0"></label><label class="field"><span>ITBMS</span><select name="taxRate">' + itbmsOptions('auto', true) + '</select></label><label class="check-option tax-form-option"><input name="taxIncluded" type="checkbox"><span>Precio ya incluye impuesto</span></label></div><p class="tax-hint">Automático propone 0% en alimentos y 7% en artículos gravados. Verifica la tasa en el recibo.</p><button class="btn btn-secondary btn-wide" type="submit">' + icon('plus', 16) + 'Añadir producto a la compra</button></form>' +
-    '<div class="draft-list"><div class="draft-title"><strong>Productos registrados</strong><span>' + purchaseDraft.length + '</span></div>' + (draftRows || '<p class="draft-empty">Aún no has agregado productos a esta compra.</p>') + '</div>' +
-    '<div class="purchase-summary"><div id="purchase-draft-breakdown">' + purchaseTaxSummary(purchaseDraft) + '</div><div><span>Total de la compra con ITBMS</span><strong id="purchase-draft-total">' + money(draftTotal) + '</strong></div><label class="check-option"><input id="purchase-paid" type="checkbox" ' + (draftFlags.paid ? 'checked' : '') + (!purchaseDraft.length || purchaseSaving ? ' disabled' : '') + '><span>Compra pagada</span></label><label class="check-option"><input id="purchase-to-inventory" type="checkbox" ' + (draftFlags.addInventory ? 'checked' : '') + (!purchaseDraft.length || purchaseSaving ? ' disabled' : '') + '><span>Sumar productos al inventario</span></label><button class="btn btn-primary btn-wide" data-action="confirm-purchase" ' + (!purchaseDraft.length || purchaseSaving ? 'disabled' : '') + '>' + (purchaseSaving ? 'Guardando compra…' : 'Confirmar y guardar compra') + ' ' + icon('arrow', 16) + '</button></div></section>' +
-    '<aside class="buy-aside"><div class="aside-card"><span class="aside-icon">' + icon('shield', 20) + '</span><strong>Registro transparente</strong><p>Este módulo no consulta tiendas ni descarga precios. Cada importe proviene de lo que introduces.</p></div><div class="aside-card"><span class="aside-icon">' + icon('box', 20) + '</span><strong>Inventario conectado</strong><p>Al confirmar, puedes sumar los productos al inventario con un movimiento registrado.</p></div></aside></div>' +
-    (purchaseDraft.length ? '<div class="purchase-mobile-summary"><div><small>Total con ITBMS</small><strong class="purchase-mobile-total" id="purchase-mobile-total">' + money(draftTotal) + '</strong></div><button type="button" class="btn btn-primary" data-action="review-purchase">Revisar compra</button></div>' : '') +
-    '<section class="surface-panel history-panel"><div class="panel-heading"><div><span class="eyebrow">REGISTRO REAL</span><h3>Compras recientes</h3></div><span class="period-chip">' + workspace.purchases.length + ' registros</span></div>' + (history || '<div class="panel-empty"><span>' + icon('cart', 22) + '</span><strong>Aún no tienes compras guardadas</strong><small>Las compras confirmadas se conservarán en tu historial.</small></div>') + '</section>';
+    '</section></details>' +
+    '<div class="purchase-summary"><div id="purchase-draft-breakdown">' + purchaseTaxSummary(purchaseDraft) + '</div><div><span>Total de la compra con ITBMS</span><strong id="purchase-draft-total">' + money(draftTotal) + '</strong></div><label class="check-option"><input id="purchase-paid" type="checkbox" ' + (draftFlags.paid ? 'checked' : '') + (!purchaseDraft.length || purchaseSaving ? ' disabled' : '') + '><span>Compra pagada</span></label><label class="check-option"><input id="purchase-to-inventory" type="checkbox" ' + (draftFlags.addInventory ? 'checked' : '') + (!purchaseDraft.length || purchaseSaving ? ' disabled' : '') + '><span>Sumar productos al inventario</span></label><button class="btn btn-primary btn-wide" data-action="confirm-purchase" ' + (!purchaseDraft.length || purchaseSaving ? 'disabled' : '') + '>' + (purchaseSaving ? 'Guardando compra…' : 'Confirmar y guardar compra') + ' ' + icon('arrow', 16) + '</button></div>' +
+    (purchaseDraft.length ? '<div class="purchase-mobile-summary"><div><small>Total con ITBMS</small><strong class="purchase-mobile-total" id="purchase-mobile-total">' + money(draftTotal) + '</strong></div><button type="button" class="btn btn-primary" data-action="review-purchase">Revisar bolsa</button></div>' : '') +
+    '<button class="btn btn-secondary pill" data-action="navigate" data-view="actividad">Ver historial de compras</button></div>';
 }
 function renderInventory() {
   const alerts = inventoryAlerts(workspace.inventory);
   const focusIds = inventoryFilter === 'low' ? new Set([...alerts.low,...alerts.empty].map(x=>x.id))
     : inventoryFilter === 'expiry' ? new Set([...alerts.expiring,...alerts.expired].map(x=>x.id)) : null;
   const filtered = workspace.inventory.filter(row => (!focusIds || focusIds.has(row.id)) && normalizeText(row.name + ' ' + (row.category || '') + ' ' + (row.location || '')).includes(normalizeText(searchValue)));
-  const rows = filtered.map(row => {
+  const rows = filtered.map((row, index) => {
     const qty = Number(row.quantity) || 0;
     const minimum = Number(row.minimum) || 0;
     const status = row.expiryDate && row.expiryDate < today() ? 'Vencido' : qty <= 0 ? 'Agotado' : qty <= minimum ? 'Stock bajo' : 'Disponible';
     const klass = status === 'Disponible' ? 'chip-done' : status === 'Stock bajo' ? 'chip-warn' : 'chip-danger';
-    return '<article class="inventory-row">' + productThumb(row.name) + '<div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.category || 'Sin categoría') + ' · ' + safe(row.location || 'Sin ubicación') + (row.expiryDate ? ' · Vence ' + dateLabel(row.expiryDate) : '') + '</small><span class="status-chip ' + klass + '">' + status + '</span></div><div class="stock-count"><strong>' + qty + '</strong><small>' + safe(row.unit || 'unidad') + '</small></div><div class="stock-actions"><button class="stock-btn" data-action="stock-in" data-id="' + row.id + '" aria-label="Agregar una unidad">+</button><button class="stock-btn" data-action="stock-out" data-id="' + row.id + '" aria-label="Consumir una unidad">−</button><button class="icon-button" data-action="adjust-inventory" data-id="' + row.id + '" aria-label="Ajustar inventario">' + icon('settings', 16) + '</button></div></article>';
+    return '<article class="inventory-row b-product shade' + (index % 4) + '">' + productThumb(row.name, row.category) + '<div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.category || 'Sin categoría') + ' · ' + safe(row.location || 'Sin ubicación') + (row.expiryDate ? ' · Vence ' + dateLabel(row.expiryDate) : '') + '</small><span class="status-chip ' + klass + '">' + status + '</span></div><div class="stock-count"><strong>' + qty + '</strong><small>' + safe(row.unit || 'unidad') + '</small></div><div class="stock-actions"><button class="stock-btn" data-action="stock-in" data-id="' + row.id + '" aria-label="Agregar una unidad">+</button><button class="stock-btn" data-action="stock-out" data-id="' + row.id + '" aria-label="Consumir una unidad">−</button><button class="icon-button" data-action="adjust-inventory" data-id="' + row.id + '" aria-label="Ajustar inventario">' + icon('settings', 16) + '</button></div></article>';
   }).join('');
-  return sectionHeading('EXISTENCIAS DE TU HOGAR', 'Inventario', 'Conoce qué tienes, dónde está y cuándo necesitas reponerlo.', 'new-inventory', 'Añadir producto') +
+  return sectionHeading('MI COMPRA / TU CASA', 'En casa', 'Conoce qué tienes, dónde está y cuándo necesitas reponerlo.', 'new-inventory', 'Añadir producto') +
     '<div class="inventory-kpis"><div><span>Total de productos</span><strong>' + workspace.inventory.length + '</strong></div><div><span>Stock bajo</span><strong>' + (alerts.low.length + alerts.empty.length) + '</strong></div><div><span>Vencidos</span><strong>' + alerts.expired.length + '</strong></div><div><span>Por vencer</span><strong>' + alerts.expiring.length + '</strong></div></div>' +
     '<section class="surface-panel inventory-panel"><div class="panel-heading"><div><span class="eyebrow">CONTROL DE EXISTENCIAS</span><h3>Productos en casa</h3></div><label class="search-field">' + icon('search', 16) + '<input id="inventory-search" type="search" value="' + safe(searchValue) + '" placeholder="Buscar producto"></label></div>' +
     '<div class="filter-pills" role="group" aria-label="Filtrar inventario">' + [['all','Todos'],['low','Reponer'],['expiry','Por vencer / vencidos']].map(([value,label]) => '<button type="button" class="filter-pill ' + (inventoryFilter === value ? 'active' : '') + '" aria-pressed="' + (inventoryFilter === value) + '" data-action="filter-inventory" data-filter="' + value + '">' + label + '</button>').join('') + '</div>' +
-    (rows || (workspace.inventory.length ? '<p class="panel-empty">No hay productos para este filtro.</p>' : '') || emptyState('Inventario vacío', 'Añade productos y registra entradas o consumos para conocer tus existencias.', 'new-inventory', 'Añadir primer producto')) + '</section>' +
+    (rows ? '<div class="b-shelf b-stock-shelf">' + rows + '</div>' : (workspace.inventory.length ? '<p class="panel-empty">No hay productos para este filtro.</p>' : '') || emptyState('Inventario vacío', 'Añade productos y registra entradas o consumos para conocer tus existencias.', 'new-inventory', 'Añadir primer producto')) + '</section>' +
     '<p class="data-note">Cada entrada, consumo o ajuste queda registrado en los movimientos de inventario.</p>';
 }
 const DEFAULT_FINANCE_CATEGORIES = ['Hogar', 'Servicios', 'Transporte', 'Salud', 'Educación', 'Otros'];
@@ -327,6 +295,13 @@ function renderFinance() {
     (expenses || '<div class="panel-empty"><span>' + icon('wallet', 22) + '</span><strong>No hay gastos adicionales</strong><small>Las compras se contabilizan desde el módulo Comprar; registra aquí otros gastos del hogar.</small></div>') + '</section>' +
     '<div class="finance-note">' + icon('shield', 17) + '<span>Las compras se contabilizan una sola vez. Los gastos adicionales se registran por separado para evitar duplicar importes.</span></div>';
 }
+function purchaseAlbum() {
+  const history = workspace.purchases.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).map(item =>
+    '<article class="purchase-history-row">' + productThumb(item.items[0]?.name || '') + '<div class="entity-copy"><strong>' + safe(item.storeName || 'Compra sin establecimiento') + '</strong><small>' + dateLabel(item.date) + ' · ' + item.items.length + ' productos · ' + (item.paid ? 'Pagada' : 'Pendiente de pago') + '</small></div><strong class="purchase-total">' + money(item.total) + '</strong><button class="btn btn-secondary btn-small purchase-open-button" data-action="open-saved-purchase" data-id="' + safe(item.id) + '" type="button" aria-label="Abrir la compra de ' + safe(item.storeName || 'sin establecimiento') + '">Ver y editar</button></article>'
+  ).join('');
+  return '<section class="surface-panel history-panel"><div class="panel-heading"><div><span class="eyebrow">COMPRAS GUARDADAS</span><h3>Álbum de compras</h3></div><span class="period-chip">' + workspace.purchases.length + ' registros</span></div><div class="b-album">' +
+    (history || '<div class="panel-empty"><strong>Aún no tienes compras guardadas</strong><small>Las compras confirmadas aparecerán aquí.</small></div>') + '</div></section>';
+}
 function renderActivity() {
   const filter = normalizeText(searchValue);
   const modules = [...new Set(workspace.activity.map(row=>row.module).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
@@ -334,13 +309,14 @@ function renderActivity() {
     (!activityDate || String(row.createdAt || '').slice(0,7) === activityDate) && normalizeText(row.module + ' ' + row.action + ' ' + row.description).includes(filter)).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).map(row =>
     '<div class="timeline-row"><span class="timeline-dot"></span><div class="timeline-content"><div><strong>' + safe(row.description) + '</strong><span class="timeline-module">' + safe(row.module) + '</span></div><small>' + new Date(row.createdAt).toLocaleString('es-PA', { dateStyle: 'medium', timeStyle: 'short' }) + '</small></div></div>'
   ).join('');
-  return sectionHeading('HISTORIAL CENTRALIZADO', 'Actividad', 'Consulta los cambios y operaciones realizados dentro de tu espacio.', null, '') +
+  return sectionHeading('TUS COMPRAS PASADAS', 'Historial', 'Abre tus compras, comprobantes y movimientos del hogar.', null, '') + purchaseAlbum() +
     '<section class="surface-panel timeline-panel"><div class="panel-heading"><div><span class="eyebrow">REGISTRO DE OPERACIONES</span><h3>Todo lo que ha ocurrido</h3></div><label class="search-field">' + icon('search', 16) + '<input id="activity-search" type="search" value="' + safe(searchValue) + '" placeholder="Buscar en el historial"></label></div>' +
     '<div class="form-grid"><label class="field"><span>Módulo</span><select id="activity-module"><option value="">Todos los módulos</option>' + modules.map(m => '<option value="' + safe(m) + '" ' + (m === activityModule ? 'selected' : '') + '>' + safe(m) + '</option>').join('') + '</select></label><label class="field"><span>Mes</span><input type="month" id="activity-date" value="' + safe(activityDate) + '"></label></div>' +
     (rows || '<div class="panel-empty"><span>' + icon('clock', 22) + '</span><strong>Sin movimientos registrados</strong><small>Cuando realices operaciones, aparecerán aquí en orden cronológico.</small></div>') + '</section>';
 }
 function renderMore() {
   const links = [
+    { id: 'planificar', title: 'Mis listas', text: 'Prepara lo que te hace falta.', icon: 'calendar' },
     { id: 'finanzas', title: 'Finanzas', text: 'Presupuesto y gastos.', icon: 'wallet' },
     { id: 'actividad', title: 'Actividad', text: 'Historial de operaciones y cambios.', icon: 'clock' },
     { id: 'catalogo', title: 'Catálogo de productos', text: 'Organiza productos, categorías y unidades.', icon: 'grid' },
@@ -348,16 +324,22 @@ function renderMore() {
     { id: 'reportes', title: 'Reportes', text: 'Descarga resúmenes y respaldos.', icon: 'chart' },
     { id: 'configuracion', title: 'Configuración', text: 'Cuenta, moneda y preferencias.', icon: 'settings' }
   ];
-  return sectionHeading('HERRAMIENTAS DE MI COMPRA', 'Más opciones', 'Herramientas adicionales para gestionar tu espacio personal.', null, '') +
+  return sectionHeading('HERRAMIENTAS DE MI COMPRA', 'Mi hogar', 'Tus listas, gastos y herramientas del hogar.', null, '') +
+    '<div class="b-brief"><button class="btn btn-secondary pill" data-action="open-auth">Mi cuenta</button></div>' +
     '<div class="tools-grid">' + links.map(row => '<button class="tool-card" data-action="navigate" data-view="' + row.id + '"><span class="tool-icon">' + icon(row.icon, 22) + '</span><strong>' + row.title + '</strong><small>' + row.text + '</small><span class="tool-arrow">' + icon('arrow', 16) + '</span></button>').join('') + '</div>';
 }
 function renderCatalog() {
-  const rows = workspace.products.filter(row => row.active !== false && normalizeText(row.name + ' ' + (row.category || '')).includes(normalizeText(searchValue))).map(row =>
-    '<div class="catalog-row">' + productThumb(row.name) + '<div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.category || 'Sin categoría') + ' · ' + safe(row.unit || 'unidad') + ' · ITBMS ' + (validTaxRate(row.taxRate) ? row.taxRate + '%' : 'sin clasificar') + '</small></div><button class="btn btn-secondary btn-small" data-action="edit-product-tax" data-id="' + safe(row.id) + '">ITBMS</button><button class="icon-button danger-ghost" data-action="deactivate-product" data-id="' + row.id + '" aria-label="Desactivar producto">' + icon('close', 16) + '</button></div>'
+  const products = workspace.products.filter(row => row.active !== false);
+  const visible = products.filter(row => (aisleFilter === 'all' || aisleFor(row) === aisleFilter) && normalizeText(row.name + ' ' + (row.category || '')).includes(normalizeText(searchValue)));
+  const rows = visible.map((row, i) =>
+    '<article class="catalog-row b-product shade' + (i % 4) + '">' + productThumb(row.name, row.category) + '<div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.category || 'Sin categoría') + ' · ' + safe(row.unit || 'unidad') + ' · ITBMS ' + (validTaxRate(row.taxRate) ? row.taxRate + '%' : 'sin clasificar') + '</small></div>' +
+    '<button class="btn btn-primary pill" data-action="catalog-list" data-id="' + safe(row.id) + '">+ A mi lista</button><div class="b-catalog-tools"><button class="btn btn-secondary btn-small" data-action="edit-product-tax" data-id="' + safe(row.id) + '">ITBMS</button><button class="icon-button danger-ghost" data-action="deactivate-product" data-id="' + safe(row.id) + '" aria-label="Desactivar ' + safe(row.name) + '">' + icon('close', 16) + '</button></div></article>'
   ).join('');
-  return sectionHeading('CATÁLOGO CENTRAL', 'Productos', 'Un solo catálogo para listas, compras e inventario. Sin registros duplicados.', 'new-product', 'Nuevo producto') +
-    '<section class="surface-panel inventory-panel"><div class="panel-heading"><div><span class="eyebrow">PRODUCTOS ACTIVOS</span><h3>' + workspace.products.filter(row => row.active !== false).length + ' productos</h3></div><label class="search-field">' + icon('search', 16) + '<input id="catalog-search" type="search" value="' + safe(searchValue) + '" placeholder="Buscar"></label></div>' +
-    (rows || emptyState('Catálogo vacío', 'Añade tus productos más habituales para reutilizarlos en listas y compras.', 'new-product', 'Crear producto')) + '</section>';
+  const buttons = [{ id: 'all', title: 'Todos' }, ...aisles];
+  return sectionHeading('MI COMPRA / EXPLORAR', 'Pasillos', 'Elige un pasillo, encuentra tus productos y añádelos a tu lista.', 'new-product', 'Nuevo producto') +
+    '<div class="b-filters" role="group" aria-label="Pasillos">' + buttons.map(item => '<button type="button" class="pill ' + (aisleFilter === item.id ? 'selected' : '') + '" data-action="filter-aisle" data-aisle="' + item.id + '" aria-pressed="' + (aisleFilter === item.id) + '">' + item.title + '</button>').join('') + '</div>' +
+    '<section class="surface-panel inventory-panel"><div class="panel-heading"><div><span class="eyebrow">PRODUCTOS ACTIVOS</span><h3>' + visible.length + ' productos</h3></div><label class="search-field">' + icon('search', 16) + '<input aria-label="Buscar en el catálogo" id="catalog-search" type="search" value="' + safe(searchValue) + '" placeholder="Buscar"></label></div>' +
+    (rows ? '<div class="b-shelf">' + rows + '</div>' : products.length ? '<p class="panel-empty">No hay productos en este pasillo con ese filtro.</p>' : emptyState('Catálogo vacío', 'Añade tus productos para reutilizarlos en listas y compras.', 'new-product', 'Crear producto')) + '</section>';
 }
 function renderStores() {
   const seenAt = new Map();
@@ -495,6 +477,13 @@ function modalHtml() {
   if (modalName === 'password-reset') {
     return '<div class="modal-backdrop" data-action="close-modal"><section class="modal-card" role="dialog" aria-modal="true" data-modal-card><div class="modal-heading"><div><span class="eyebrow">RECUPERACIÓN DE ACCESO</span><h2>Restablecer contraseña</h2><p>Te enviaremos un enlace a tu correo.</p></div>' + close + '</div><form data-form="password-reset"><label class="field"><span>Correo electrónico</span><input name="email" type="email" required placeholder="tu@correo.com"></label><button class="btn btn-primary btn-wide" type="submit">Enviar enlace</button></form></section></div>';
   }
+  if (modalName === 'catalog-list') {
+    const product = workspace.products.find(row => row.id === modalData.id && row.active !== false);
+    if (!product) return '';
+    const lists = workspace.lists.filter(list => list.status !== 'completed');
+    return '<div class="modal-backdrop" data-action="close-modal"><section class="modal-card" role="dialog" aria-modal="true" data-modal-card><div class="modal-heading"><div><span class="eyebrow">DE LA ESTANTERÍA A TU LISTA</span><h2>Añadir a mi lista</h2><p>' + safe(product.name) + '</p></div>' + close + '</div>' +
+      (lists.length ? '<form data-form="catalog-list"><label class="field"><span>Lista</span><select name="listId" required>' + lists.map(list => '<option value="' + safe(list.id) + '">' + safe(list.name) + '</option>').join('') + '</select></label><label class="field"><span>Cantidad · ' + safe(product.unit || 'unidad') + '</span><input name="quantity" type="number" min="0.01" step="0.01" value="1" required></label><button class="btn btn-primary btn-wide" type="submit">Añadir a la lista</button></form>' : '<p>No tienes una lista abierta. Crea una para añadir productos.</p><button class="btn btn-primary" data-action="new-list">Crear lista</button>') + '</section></div>';
+  }
   if (modalName === 'saved-purchase') {
     const purchase = workspace.purchases.find(row => row.id === modalData.id);
     if (!purchase) {
@@ -620,6 +609,7 @@ function authScreen() {
 
 function render() {
   if (!root) return;
+  document.body.classList.add('estanteria-app');
   if (!authReady) {
     root.innerHTML = '<main class="auth-gate"><section class="auth-card auth-loading"><span class="brand-name">mi<span>compra</span></span><p>Comprobando tu sesión segura…</p></section></main>';
     return;
@@ -629,7 +619,10 @@ function render() {
     return;
   }
   const page = viewContent();
-  root.innerHTML = '<div class="app-shell' + (currentView === 'comprar' && purchaseDraft.length ? ' has-purchase-summary' : '') + '">' + sidebar() + '<main class="main-workspace"><header class="topbar"><div class="topbar-title"><span class="eyebrow">MI COMPRA 2.0</span><strong>' + safe(pageTitle()) + '</strong></div><div class="topbar-actions">' + statusLabel() + '<button class="icon-button notification-button" data-action="navigate" data-view="actividad" aria-label="Actividad">' + icon('bell', 19) + (workspace.activity.length ? '<i></i>' : '') + '</button><button class="account-button" data-action="open-auth"><span class="account-mini-avatar">' + initials(store.getUser()?.email) + '</span><span>' + safe(store.getUser()?.email ? store.getUser().email.split('@')[0] : 'Mi cuenta') + '</span>' + icon('chevron', 14) + '</button></div></header><div class="page-container">' + page + '<footer class="app-footer"><span>Mi Compra 2.2.0 · Mercado claro</span><span>Planifica · Compra · Controla</span></footer></div></main>' + mobileNav() + '<div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></div>';
+  root.innerHTML = '<div class="app-shell estanteria-app' + (currentView === 'comprar' && purchaseDraft.length ? ' has-purchase-summary' : '') + '"><main class="main-workspace"><header class="b-nav"><button class="b-mark" data-action="navigate" data-view="inicio">Mi Compra<span aria-hidden="true">✦</span></button><div class="topbar-actions">' +
+    statusLabel() + '<button class="pill b-account" data-action="open-auth" aria-label="Mi cuenta">' + initials(store.getUser()?.email) + '</button><button class="pill b-menu" data-action="navigate" data-view="mas">Mi hogar ' + icon('menu', 15) + '</button></div></header><div class="page-container b-main" data-view="' + safe(currentView) + '">' +
+    page + '<footer class="app-footer"><span>Mi Compra 2.3.0 · Estantería</span></footer></div></main>' + mobileNav() + '<div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></div>';
+
 }
 function openModal(name, data = {}) { modalName = name; modalData = data; render(); }
 function closeModal() { modalName = null; modalData = {}; render(); }
@@ -820,6 +813,10 @@ function downloadReceiptFile(blob, name) {
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 120000);
 }
+function draftLineAt(element) {
+  const itemId = element.closest('[data-draft-id]')?.dataset.draftId;
+  return itemId ? purchaseDraft.find(item => item.id === itemId) : null;
+}
 function handleAction(action, target) {
   const id = target.dataset.id;
   if (action === 'open-saved-purchase') {
@@ -915,7 +912,21 @@ function handleAction(action, target) {
       .then(() => { savedPurchaseBusy = false; closeModal(); showToast('Compra eliminada en Firebase, con historial de auditoría.'); })
       .catch(error => { savedPurchaseBusy = false; showToast(error.message || 'No se pudo eliminar la compra.', 'info'); });
   }
-  else if (action === 'navigate') { currentView = target.dataset.view || 'inicio'; selectedListId = null; searchValue = ''; render(); if (currentView === 'configuracion') void refreshAccessUsers(); }
+  else if (action === 'navigate') {
+    currentView = target.dataset.view || 'inicio'; selectedListId = null; searchValue = '';
+    if (currentView === 'catalogo') aisleFilter = 'all';
+    render(); window.scrollTo(0, 0);
+    if (currentView === 'configuracion') void refreshAccessUsers();
+  }
+  else if (action === 'open-aisle' || action === 'filter-aisle') {
+    const key = target.dataset.aisle;
+    if (key !== 'all' && !aisles.some(row => row.id === key)) return;
+    aisleFilter = key; currentView = 'catalogo';
+    if (action === 'open-aisle') searchValue = '';
+    render();
+    if (action === 'open-aisle') window.scrollTo(0, 0);
+  }
+  else if (action === 'catalog-list') openModal('catalog-list', { id });
   else if (action === 'open-auth') openModal('auth');
   else if (action === 'close-modal') closeModal();
   else if (action === 'open-reset') openModal('reset-workspace');
@@ -992,7 +1003,7 @@ function handleAction(action, target) {
       showToast('Lista preparada. Revisa y completa los precios reales.');
     }
   } else if (action === 'draft-qty-plus' || action === 'draft-qty-minus') {
-    const item = purchaseDraft[Number(target.dataset.index)];
+    const item = draftLineAt(target);
     if (item) {
       const quantity = Math.max(0.01, Math.round((Number(item.quantity || 1) + (action === 'draft-qty-plus' ? 1 : -1)) * 100) / 100);
       try { store.patchSharedDraftLine(item.id, { quantity }); render(); }
@@ -1000,7 +1011,7 @@ function handleAction(action, target) {
     }
   } else if (action === 'remove-draft-line') {
     if (!window.confirm('¿Quitar este producto de la compra en curso?')) return;
-    const item = purchaseDraft[Number(target.dataset.index)];
+    const item = draftLineAt(target);
     if (item) {
       try { store.removeSharedDraftLine(item.id); render(); }
       catch (error) { showToast(error.message, 'info'); }
@@ -1062,7 +1073,7 @@ function confirmPurchase() {
   if (!purchaseDraft.length) { showToast('Añade al menos un producto a la compra.', 'info'); return; }
   const draftSnapshot = store.getSharedDraft();
   const draftItems = purchaseDraft.map(item => ({ ...item }));
-  const storeId = document.querySelector('[name="storeId"]')?.value ?? selectedPurchaseStoreId;
+  const storeId = document.querySelector('.b-bag-meta [name="storeId"]')?.value ?? selectedPurchaseStoreId;
   const date = document.querySelector('#purchase-date')?.value || selectedPurchaseDate || today();
   const flagKey = purchaseDraftFlagKey();
   const flags = readPurchaseDraftFlags();
@@ -1165,6 +1176,19 @@ function handleSubmit(event) {
     };
     workspace.lists.unshift(list); selectedListId = list.id; currentView = 'planificar';
     logActivity('Planificar', 'Lista creada', list.name); closeModal(); persist('Lista creada. Añade los productos que necesitas.');
+  } else if (action === 'catalog-list') {
+    const list = workspace.lists.find(row => row.id === data.listId && row.status !== 'completed');
+    const product = workspace.products.find(row => row.id === modalData.id && row.active !== false);
+    const qty = Number(data.quantity);
+    if (!list || !product || !Number.isFinite(qty) || qty <= 0) { showToast('No se pudo añadir. Revisa la lista y la cantidad.', 'info'); return; }
+    const unit = product.unit || 'unidad';
+    const duplicate = list.items.some(row => !row.checked && (row.productId === product.id || normalizeText(row.name) === normalizeText(product.name)) && normalizeText(row.unit || 'unidad') === normalizeText(unit));
+    if (duplicate) { showToast('Este producto ya está pendiente en esa lista.', 'info'); return; }
+    const stamp = new Date().toISOString();
+    list.items.push({ id: createId('itm'), productId: product.id, name: product.name, quantity: qty, unit, estimatedPrice: 0, priority: 'normal', checked: false, createdAt: stamp, updatedAt: stamp });
+    list.updatedAt = stamp;
+    logActivity('Planificar', 'Producto añadido', product.name + ' · ' + list.name);
+    closeModal(); persist('Producto añadido a la lista.');
   } else if (action === 'list-item') {
     const list = workspace.lists.find(row => row.id === selectedListId);
     if (!list) return;
@@ -1271,7 +1295,7 @@ const store = createWorkspaceStore({
   },
   onDraftError: message => showToast(message, 'info'),
   onStatus: () => {
-    const current = document.querySelector('.topbar .sync-status');
+    const current = document.querySelector('.b-nav .sync-status');
     if (current) {
       const value = store.getStatus();
       const synced = value === 'Sincronizado con Firebase' || value === 'Sincronizado';
@@ -1357,6 +1381,15 @@ root.addEventListener('click', event => {
   if (target.dataset.action === 'close-modal' && target.classList.contains('modal-backdrop') && event.target.closest('[data-modal-card]')) return;
   handleAction(target.dataset.action, target);
 });
+root.addEventListener('click', event => {
+  const summary = event.target.closest('summary');
+  const details = summary?.parentElement;
+  if (details?.matches('.b-add')) expandPurchaseForm = !details.open;
+  if (details?.matches('.b-bag-edit')) {
+    const key = details.dataset.editKey;
+    if (details.open) expandedBag.delete(key); else expandedBag.add(key);
+  }
+});
 root.addEventListener('submit', handleSubmit);
 root.addEventListener('input', event => {
   if (event.target.matches('input[name="name"]')) {
@@ -1364,7 +1397,8 @@ root.addEventListener('input', event => {
     if (preview) {
       const name = event.target.value.trim();
       preview.hidden = !name;
-      preview.innerHTML = name ? productThumb(name) + '<small>' + (productImageFor(name) ? 'Imagen automática de referencia' : 'Sin imagen disponible: se usará un icono') + '</small>' : '';
+      const imageKind = name ? productVisualFor(name).kind : '';
+      preview.innerHTML = name ? productThumb(name) + '<small>' + ({ photo: 'Imagen automática de referencia', approximate: 'Imagen similar · misma categoría', generic: 'Imagen genérica · producto sin identificar' }[imageKind]) + '</small>' : '';
     }
   }
   if (event.target.closest('form[data-form="edit-saved-purchase"]')) {
@@ -1384,14 +1418,13 @@ root.addEventListener('input', event => {
   }
   if (event.target.matches('[data-draft-price], [data-draft-qty]')) {
     const isPrice = event.target.matches('[data-draft-price]');
-    const index = Number(isPrice ? event.target.dataset.draftPrice : event.target.dataset.draftQty);
-    const item = purchaseDraft[index];
+    const item = draftLineAt(event.target);
     if (item) {
       if (isPrice) item.unitPrice = Math.max(0, Number(event.target.value) || 0);
       else item.quantity = Math.max(0.01, Number(event.target.value) || 0.01);
       try { store.patchSharedDraftLine(item.id, isPrice ? { unitPrice: item.unitPrice } : { quantity: item.quantity }); }
       catch (error) { showToast(error.message, 'info'); }
-      const lineTotal = document.querySelector('[data-line-total="' + index + '"]');
+      const lineTotal = event.target.closest('[data-draft-id]')?.querySelector('[data-line-total]');
       if (lineTotal) lineTotal.textContent = money(purchaseLineBreakdown(item).total);
       const total = document.getElementById('purchase-draft-total');
       if (total) total.textContent = money(computePurchaseTotal(purchaseDraft));
@@ -1407,7 +1440,6 @@ root.addEventListener('input', event => {
     const position = event.target.selectionStart;
     searchValue = event.target.value;
     const active = id;
-    const page = currentView;
     render();
     const replacement = document.getElementById(active);
     if (replacement) { replacement.focus(); replacement.setSelectionRange(position, position); }
@@ -1421,7 +1453,7 @@ root.addEventListener('change', event => {
   }
   if (event.target.id === 'activity-module') { activityModule = event.target.value; render(); return; }
   if (event.target.id === 'activity-date') { activityDate = event.target.value; render(); return; }
-  if (event.target.matches('[name="storeId"]')) {
+  if (event.target.matches('.b-bag-meta [name="storeId"]')) {
     selectedPurchaseStoreId = event.target.value;
     return;
   }
@@ -1431,8 +1463,7 @@ root.addEventListener('change', event => {
   }
   if (event.target.matches('[data-draft-tax], [data-draft-tax-included]')) {
     const isRate = event.target.hasAttribute('data-draft-tax');
-    const index = Number(isRate ? event.target.dataset.draftTax : event.target.dataset.draftTaxIncluded);
-    const item = purchaseDraft[index];
+    const item = draftLineAt(event.target);
     if (item) {
       const changes = isRate
         ? { taxRate: Number(event.target.value) }
