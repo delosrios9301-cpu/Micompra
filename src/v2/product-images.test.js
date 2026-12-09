@@ -114,3 +114,36 @@ test('all 12 local cutouts include WebP alpha and stay small enough for app-bund
   }
   assert.ok(assets.reduce((total, bytes) => total + bytes.length, 0) < 44_000);
 });
+
+test('packaged pasta, tomato paste and toothpaste use distinct offline references', () => {
+  const variants = {
+    fettuccine: ['Pasta, fetuccini', 'Fettuccine Barilla 500g', '2 paquetes de fetuchini', 'FETUCCÍNI', 'Tallarines planos'],
+    spaghetti: ['Espaguetis', 'Pasta spaghetti 500 g'],
+    toothpaste: ['Pasta de dientes', 'Colgate pasta de dientes 90g', 'Pasta para los dientes', 'pasta dentl', 'Dentífrico', 'crema dental con menta'],
+    'tomato-paste': ['Pasta de tomate', 'La marca · puré de tomate 250 g'],
+    pasta: ['Pasta', 'pastas', 'Pasta integral', 'coditos 500g', 'Pasta Barilla'],
+    oil: ['Aceite de oliva extra virgen'], flour: ['Harina de trigo'], coffee: ['Café molido'], bleach: ['Cloro'], shampoo: ['Shampoo para niños']
+  };
+  const seen = new Set();
+  for (const [key, inputs] of Object.entries(variants)) {
+    for (const name of inputs) {
+      const result = productVisualFor(name);
+      assert.equal(result.key, key, name);
+      assert.equal(result.kind, 'approximate', name);
+      if (['fettuccine', 'toothpaste', 'tomato-paste', 'spaghetti', 'pasta', 'oil'].includes(key)) {
+        assert.match(result.src, /^file:/u);
+        const bytes = readFileSync(new URL(result.src));
+        assert.equal(bytes.subarray(8, 16).toString(), 'WEBPVP8X');
+        assert.notEqual(bytes[20] & 0x10, 0);
+        assert.ok(bytes.length < 4096);
+      } else {
+        assert.match(result.src, /^data:image\/svg\+xml,/u);
+      }
+    }
+    seen.add(productVisualFor(inputs[0]).src);
+  }
+  assert.equal(seen.size, Object.keys(variants).length);
+  assert.notEqual(productVisualFor('pasta para soldadura').key, 'pasta');
+  assert.notEqual(productVisualFor('https://example.org/pasta-de-dientes').key, 'toothpaste');
+  assert.notEqual(productVisualFor('pasta de dientes sabor fettuccine').key, 'fettuccine');
+});
