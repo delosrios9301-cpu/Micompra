@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, deleteDoc, runTransaction, writeBatch, getDocs, collection } from 'firebase/firestore';
 import { mergeWorkspaces, applySharedDraftOperation, normalizeSharedDraft } from './model.js';
+import { applyNewPurchase } from './purchase-integrity.js';
 import { deterministicReceiptId } from './receipts.js';
 
 const projectId = 'demo-mi-compra-rules';
@@ -384,4 +385,42 @@ test('una escritura legacy concurrente invalida la verificación transaccional',
   }), /source changed/);
   assert.equal((await getDoc(doc(owner, 'userWorkspaces/owner/migrations/workspace-map-v2'))).exists(), false);
   assert.equal((await getDoc(source)).data().workspace.products.length, 2);
+});
+
+test('dos cuentas comparten el precio de borrador y una sola compra sin mezclar unidades', async () => {
+  const owner = env.authenticatedContext('owner', { email:'owner@example.com' }).firestore();
+  const member = env.authenticatedContext('member', { email:'member@example.com' }).firestore();
+  const a = doc(owner,'userWorkspaces/owner');
+  const b = doc(member,'userWorkspaces/owner');
+  const original = (await getDoc(a)).data().workspace;
+  const now = '2026-12-09T17:00:00.000Z';
+  original.inventory = [{ id:'i1',productId:'p1',name:'Leche',unit:'L',quantity:2,expiryDate:'',location:'' }];
+  const draft = { id:'prueba-2-cuentas', updatedAt:now,
+    items:[{ id:'q1',name:'Leche',unit:'unidad',quantity:3,unitPrice:1,discount:0,taxRate:0 }] };
+  await assertSucceeds(setDoc(a,{workspace:original,activePurchaseDraft:draft,schemaVersion:2},{merge:true}));
+  await assertSucceeds(runTransaction(member, async tx => {
+    const current = (await tx.get(b)).data();
+    const next = applySharedDraftOperation(current.activePurchaseDraft,
+      { type:'patch',draftId:draft.id,itemId:'q1',changes:{unitPrice:1.5},at:now },true);
+    tx.set(b,{activePurchaseDraft:next},{merge:true});
+  }));
+  const confirm = () => runTransaction(owner, async tx => {
+    const current = (await tx.get(a)).data();
+    const live = normalizeSharedDraft(current.activePurchaseDraft);
+    if (live.id !== draft.id) throw new Error('Borrador confirmado');
+    const next = applyNewPurchase(current.workspace,{rows:live.items,date:'2026-12-09',storeId:'',paid:false,addInventory:true},now);
+    tx.set(a,{workspace:next,activePurchaseDraft:{id:'',items:[],updatedAt:now},schemaVersion:2},{merge:true});
+  });
+  await assertSucceeds(confirm());
+  await assert.rejects(confirm(), /Borrador confirmado/);
+  const fromA = (await getDoc(a)).data();
+  const fromB = (await getDoc(b)).data();
+  assert.deepEqual(fromA.workspace.purchases,fromB.workspace.purchases);
+  assert.equal(fromB.workspace.purchases.length,1);
+  assert.equal(fromB.workspace.purchases[0].paid,false);
+  assert.equal(fromB.workspace.purchases[0].total,4.5);
+  assert.equal(fromB.workspace.inventory.find(row=>row.unit==='L').quantity,2);
+  assert.equal(fromB.workspace.inventory.find(row=>row.unit==='unidad').quantity,3);
+  assert.equal(fromB.workspace.movements.length,1);
+  assert.equal(fromB.activePurchaseDraft.items.length,0);
 });

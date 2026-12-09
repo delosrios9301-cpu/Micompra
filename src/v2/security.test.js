@@ -154,7 +154,11 @@ test('la migración copia registros con verificación y conserva intacto el orig
   assert.match(store, /batch\.commit\(\)/);
   assert.match(store, /migrationObsolete: true/);
   assert.match(store, /activeCopied\.length !== records\.length/);
-  assert.match(store, /stableJson\(latestWorkspace\) !== stableJson\(originalWorkspace\)/);
+  const migration = store.slice(store.indexOf('async function migrateWorkspaceToRecords'), store.indexOf('return { recordCount: records.length, verifiedAt'));
+  assert.match(migration, /const sourceRef = workspaceRef\(targetWorkspaceId\)/);
+  assert.match(migration, /await runTransaction\(db, async transaction => \{\s*const current = await transaction\.get\(sourceRef\)/);
+  assert.match(migration, /if \(!currentWorkspace \|\| stableJson\(currentWorkspace\) !== stableJson\(originalWorkspace\)\) \{\s*throw new Error\([^)]+\);\s*\}\s*transaction\.set\(migrationRef/);
+  assert.doesNotMatch(migration, /transaction\.(?:set|update|delete)\(sourceRef/);
   assert.match(store, /status: 'copied_and_verified'/);
   assert.match(store, /migrateWorkspaceToRecords/);
   assert.match(app, /data-action="run-workspace-migration"/);

@@ -1,3 +1,4 @@
+import { applyNewPurchase } from './purchase-integrity.js';
 import {
   getAuth, onAuthStateChanged, setPersistence, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence, inMemoryPersistence,
   signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut as firebaseSignOut,
@@ -152,10 +153,13 @@ export function createWorkspaceStore({ onChange = () => {}, onStatus = () => {},
     }
     if (pendingDraftOps.length) throw new Error('Los precios todavía no están sincronizados. Conéctate y vuelve a intentar; tus datos pendientes siguen guardados en este dispositivo.');
   }
-  async function confirmSharedPurchase(nextWorkspace, expectedDraftId, expectedItems) {
+  async function confirmSharedPurchase(request, expectedDraftId, expectedItems) {
     if (!user || !workspaceId) throw new Error('Inicia sesión para confirmar la compra.');
+    const scope = { uid: user.uid, workspaceId };
     await flushDraft();
-    const ref = workspaceRef(workspaceId);
+    if (user?.uid !== scope.uid || workspaceId !== scope.workspaceId) throw new Error('La sesión cambió. Vuelve a abrir la compra.');
+    if (dirty || syncing) throw new Error('Espera a que terminen de sincronizar tus otros cambios y vuelve a confirmar.');
+    const ref = workspaceRef(scope.workspaceId);
     const startRevision = localRevision;
     const now = new Date().toISOString();
     const result = await runTransaction(db, async tx => {
@@ -168,11 +172,14 @@ export function createWorkspaceStore({ onChange = () => {}, onStatus = () => {},
         throw new Error('La compra se modificó en otro dispositivo. Actualiza los precios antes de confirmar; no se ha perdido nada.');
       }
       const remoteWorkspace = normalizeWorkspace(snap.data()?.workspace);
-      const merged = mergeWorkspaces(nextWorkspace, remoteWorkspace);
+      const merged = applyNewPurchase(remoteWorkspace, { ...request, rows: actual.items }, now);
       const emptied = { id: '', items: [], updatedAt: now };
       tx.set(ref, { workspace: merged, activePurchaseDraft: emptied, schemaVersion: 2, updatedAt: serverTimestamp() }, { merge: true });
       return { merged, emptied };
     });
+    if (user?.uid !== scope.uid || workspaceId !== scope.workspaceId) {
+      throw new Error('La sesión cambió. Verifica si la compra quedó en el historial al volver a tu cuenta.');
+    }
     if (localRevision === startRevision) {
       workspace = normalizeWorkspace(result.merged);
       dirty = false;

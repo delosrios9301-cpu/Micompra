@@ -1,4 +1,7 @@
+import { addStock, readDraftFlags, writeDraftFlags, forgetDraftFlags } from './purchase-integrity.js';
 import './styles.css';
+import { productImageFor } from './product-images.js';
+import { comparePaidPrices } from './price-comparison.js';
 import { createWorkspaceStore } from './store.js';
 import { validateWorkspaceBackup, backupSummary } from './backup.js';
 import { MAX_RECEIPT_BYTES, MAX_RECEIPTS_PER_PURCHASE, receiptCategory, groupDistinctReceipts } from './receipts.js';
@@ -20,6 +23,13 @@ let purchaseDraft = [];
 let purchaseSaving = false;
 let selectedPurchaseStoreId = '';
 let selectedPurchaseDate = '';
+const draftFlagMemory = new Map();
+function draftFlagStorage() { try { return globalThis.localStorage; } catch { return null; } }
+function purchaseDraftFlagKey() {
+  const id = store.getSharedDraft().id, uid = store.getUser()?.uid;
+  return id && uid ? 'mi-compra-confirm-flags:v1:' + uid + ':' + id : '';
+}
+function readPurchaseDraftFlags() { return readDraftFlags(draftFlagStorage(), purchaseDraftFlagKey(), draftFlagMemory); }
 let savedPurchaseBusy = false;
 let purchaseReceiptState = { purchaseId: null, loading: false, items: [], error: '' };
 let purchaseReceiptBusy = false;
@@ -35,6 +45,9 @@ function renderUnlessDraftEditing() {
 let toastTimer = null;
 let searchValue = '';
 let planningFilter = 'all';
+let inventoryFilter = 'all';
+let activityModule = '';
+let activityDate = '';
 let accessUsers = [];
 let accessUsersLoading = false;
 let clientDevices = [];
@@ -88,6 +101,15 @@ function icon(name, size = 20) {
 function safe(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 }
+function productThumb(name) {
+  const image = productImageFor(name);
+  return '<span class="product-thumb" aria-hidden="true">' + (image
+    ? '<img src="' + safe(image) + '" alt="" width="44" height="44" loading="lazy" decoding="async">'
+    : icon('box', 19)) + '</span>';
+}
+function photoPreviewField() {
+  return '<span class="product-photo-preview" data-photo-preview hidden aria-live="polite"></span>';
+}
 function today() { const date = new Date(); return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-'); }
 function money(value) { return formatMoney(value, workspace.profile.currency || 'USD'); }
 function dateLabel(value) {
@@ -120,7 +142,7 @@ function persist(message) {
   workspace = normalizeWorkspace(workspace);
   store.save(workspace);
   render();
-  if (message) showToast(message);
+  if (message) showToast(message + ' Verifica el indicador para confirmar la sincronización.', 'info');
 }
 function showToast(message, type = 'success') {
   const host = document.querySelector('#toast-region');
@@ -145,17 +167,17 @@ function sidebar() {
   return '<aside class="sidebar"><a class="brand" href="#" data-action="navigate" data-view="inicio"><span class="brand-mark">' + icon('leaf', 23) + '</span><span class="brand-name">mi<span>compra</span></span></a>' +
     '<div class="workspace-label">ESPACIO PERSONAL</div><nav class="side-nav">' + nav.map(item => navButton(item)).join('') + '</nav>' +
     '<div class="side-divider"></div><div class="workspace-label">HERRAMIENTAS</div><nav class="side-nav side-tools">' + secondary.map(item => navButton(item)).join('') + '</nav>' +
-    '<div class="sidebar-footer"><div class="side-avatar">' + initials(store.getUser()?.email) + '</div><div class="side-user"><strong>' + safe(store.getUser()?.email || 'Espacio local') + '</strong><small>' + (store.getUser() ? 'Cuenta sincronizada' : 'Sin iniciar sesión') + '</small></div><button class="icon-button side-account" data-action="open-auth" aria-label="Cuenta">' + icon('settings', 17) + '</button></div></aside>';
+    '<div class="sidebar-footer"><div class="side-avatar">' + initials(store.getUser()?.email) + '</div><div class="side-user"><strong>' + safe(store.getUser()?.email || 'Espacio local') + '</strong><small>' + (store.getUser() ? 'Cuenta activa' : 'Sin iniciar sesión') + '</small></div><button class="icon-button side-account" data-action="open-auth" aria-label="Cuenta">' + icon('settings', 17) + '</button></div></aside>';
 }
 function mobileNav() {
-  const items = nav.slice(0, 5);
+  const items = nav.slice(0, 4);
   return '<nav class="mobile-nav">' + items.map(item => navButton(item, true)).join('') +
-    '<button class="nav-link ' + (['mas', 'actividad', ...secondary.map(row => row.id)].includes(currentView) ? 'active' : '') + '" data-action="navigate" data-view="mas">' + icon('menu', 19) + '<span>Más</span></button></nav>';
+    '<button class="nav-link ' + (['mas', 'actividad', 'finanzas', ...secondary.map(row => row.id)].includes(currentView) ? 'active' : '') + '" data-action="navigate" data-view="mas">' + icon('menu', 19) + '<span>Más</span></button></nav>';
 }
 function statusLabel() {
   const value = store.getStatus();
   const online = value === 'Sincronizado con Firebase' || value === 'Sincronizado';
-  return '<span class="sync-status ' + (online ? 'is-online' : 'is-pending') + '"><i></i>' + safe(value) + '</span>';
+  return '<span role="status" class="sync-status ' + (online ? 'is-online' : 'is-pending') + '"><i></i>' + safe(value) + '</span>';
 }
 function pageTitle() {
   const item = [...nav, ...secondary, { id: 'mas', label: 'Más herramientas' }].find(row => row.id === currentView);
@@ -186,13 +208,16 @@ function renderDashboard() {
     return '<button class="list-preview" data-action="open-list" data-id="' + list.id + '"><span class="list-preview-icon">' + icon('calendar', 17) + '</span><span class="list-preview-copy"><strong>' + safe(list.name) + '</strong><small>' + progress.done + ' de ' + progress.total + ' productos</small></span><span class="mini-progress"><i style="width:' + progress.percent + '%"></i></span>' + icon('chevron', 16) + '</button>';
   }).join('');
   const activityPreview = latest.map(row => '<div class="activity-preview"><span class="activity-dot"></span><div><strong>' + safe(row.description) + '</strong><small>' + dateLabel(String(row.createdAt || '').slice(0, 10)) + ' · ' + safe(row.module) + '</small></div></div>').join('');
-  return '<section class="welcome-hero"><div class="welcome-copy"><span class="hero-kicker">TU HOGAR, MEJOR ORGANIZADO</span><h1>Todo bajo control.<br><em>Compra con intención.</em></h1><p>Planifica lo que necesitas, registra tus compras y mantén tu inventario al día.</p><div class="hero-actions"><button class="btn btn-light" data-action="navigate" data-view="planificar">' + icon('plus', 16) + 'Crear una lista</button><button class="btn btn-hero-ghost" data-action="navigate" data-view="comprar">Registrar compra ' + icon('arrow', 15) + '</button></div></div><div class="hero-art" aria-hidden="true"><div class="hero-orbit orbit-one"></div><div class="hero-orbit orbit-two"></div><div class="hero-bag"><div class="bag-handle"></div><div class="bag-leaf">' + icon('leaf', 42) + '</div><span></span></div><div class="hero-art-chip chip-top">' + icon('check', 15) + ' Organizado</div><div class="hero-art-chip chip-bottom">' + icon('chart', 15) + ' En equilibrio</div></div></section>' +
-    renderPriceComparison() +
+  const activeList = openLists[0];
+  return sectionHeading('RESUMEN DEL HOGAR', 'Tu compra, al día', 'Retoma tu lista, revisa tus gastos y compara compras guardadas.', null, '') +
+    '<div class="home-v3-layout"><div class="home-v3-main"><section class="welcome-hero"><div class="welcome-copy"><span class="hero-kicker">A UN TOQUE</span><h2>' + safe(activeList?.name || 'Prepara tu próxima compra') + '</h2><p>' + (activeList ? itemProgress(activeList).total + ' productos en tu lista' : 'Crea una lista o registra directamente una compra.') + '</p><div class="hero-actions">' +
+    (activeList ? '<button class="btn btn-light" data-action="open-list" data-id="' + safe(activeList.id) + '">Retomar lista</button>' : '<button class="btn btn-light" data-action="new-list">' + icon('plus', 16) + 'Crear lista</button>') +
+    '<button class="btn btn-hero-ghost" data-action="navigate" data-view="comprar">' + (purchaseDraft.length ? 'Continuar compra' : 'Ir a Comprar') + ' ' + icon('arrow', 15) + '</button></div></div></section>' +
     '<div class="section-intro"><div><span class="eyebrow">RESUMEN DEL MES</span><h2>' + safe(monthLabel(month)) + '</h2></div><span class="subtle-text">Actualizado con tus registros</span></div>' +
     '<section class="metric-grid"><article class="metric-card metric-green"><div class="metric-icon">' + icon('wallet', 19) + '</div><span>Gasto registrado</span><strong>' + money(spending.total) + '</strong><small>' + spending.purchaseCount + ' compras · ' + spending.expenseCount + ' gastos adicionales</small></article>' +
     '<article class="metric-card"><div class="metric-icon">' + icon('chart', 19) + '</div><span>Presupuesto disponible</span><strong>' + (budget ? money(balance) : '—') + '</strong><small>' + (budget ? money(budget) + ' asignados este mes' : 'Configura tu presupuesto mensual') + '</small></article>' +
     '<article class="metric-card"><div class="metric-icon">' + icon('calendar', 19) + '</div><span>Listas por completar</span><strong>' + openLists.length + '</strong><small>' + workspace.lists.length + ' listas creadas en total</small></article>' +
-    '<article class="metric-card ' + (alertCount ? 'metric-warning' : '') + '"><div class="metric-icon">' + icon('box', 19) + '</div><span>Alertas de inventario</span><strong>' + alertCount + '</strong><small>' + safe(alertText) + '</small></article></section>' +
+    '<article class="metric-card ' + (alertCount ? 'metric-warning' : '') + '"><div class="metric-icon">' + icon('box', 19) + '</div><span>Alertas de inventario</span><strong>' + alertCount + '</strong><small>' + safe(alertText) + '</small></article></section></div><div class="home-v3-side">' + renderPriceComparison() + '</div></div>' +
     '<div class="dashboard-grid"><section class="surface-panel spending-panel"><div class="panel-heading"><div><span class="eyebrow">HÁBITOS DE GASTO</span><h3>Tu evolución</h3></div><span class="period-chip">6 meses</span></div><div class="spend-summary"><strong>' + money(spending.total) + '</strong><span>Este mes</span></div><div class="spending-chart">' + chart + '</div>' +
     (budget ? '<div class="budget-track"><div><span>Uso del presupuesto</span><strong>' + budgetPercent + '%</strong></div><i><b style="width:' + budgetPercent + '%"></b></i></div>' : '<p class="panel-footnote">Define un presupuesto para medir tu avance mensual.</p>') + '</section>' +
     '<section class="surface-panel lists-panel"><div class="panel-heading"><div><span class="eyebrow">PLANIFICACIÓN</span><h3>Listas activas</h3></div><button class="text-action" data-action="navigate" data-view="planificar">Ver todas ' + icon('arrow', 14) + '</button></div>' +
@@ -206,10 +231,10 @@ function renderPlanning() {
   const list = workspace.lists.find(row => row.id === selectedListId);
   if (list) {
     const progress = itemProgress(list);
-    const items = list.items.map(item => '<div class="list-item-row ' + (item.checked ? 'is-checked' : '') + '"><button class="check-circle ' + (item.checked ? 'checked' : '') + '" data-action="toggle-list-item" data-id="' + item.id + '" aria-label="Marcar producto">' + (item.checked ? icon('check', 14) : '') + '</button><div class="list-item-main"><strong>' + safe(item.name) + '</strong><small>' + safe(item.quantity) + ' ' + safe(item.unit || 'unidad') + (item.estimatedPrice ? ' · Estimado ' + money(item.quantity * item.estimatedPrice) : '') + '</small></div><span class="priority-dot priority-' + (item.priority || 'normal') + '"></span><button class="icon-button danger-ghost" data-action="remove-list-item" data-id="' + item.id + '" aria-label="Eliminar producto">' + icon('close', 15) + '</button></div>').join('');
+    const items = list.items.map(item => '<div class="list-item-row ' + (item.checked ? 'is-checked' : '') + '"><button class="check-circle ' + (item.checked ? 'checked' : '') + '" data-action="toggle-list-item" data-id="' + item.id + '" aria-label="Marcar producto">' + (item.checked ? icon('check', 14) : '') + '</button>' + productThumb(item.name) + '<div class="list-item-main"><strong>' + safe(item.name) + '</strong><small>' + safe(item.quantity) + ' ' + safe(item.unit || 'unidad') + (item.estimatedPrice ? ' · Estimado ' + money(item.quantity * item.estimatedPrice) : '') + '</small></div><span class="priority-dot priority-' + (item.priority || 'normal') + '"></span><button class="icon-button danger-ghost" data-action="remove-list-item" data-id="' + item.id + '" aria-label="Eliminar producto">' + icon('close', 15) + '</button></div>').join('');
     return '<div class="backline"><button class="back-button" data-action="back-lists">← Todas las listas</button><span class="status-chip ' + (list.status === 'completed' ? 'chip-done' : 'chip-open') + '">' + (list.status === 'completed' ? 'Completada' : 'En progreso') + '</span></div>' +
       '<div class="list-detail-heading"><div><span class="eyebrow">DETALLE DE LISTA</span><h1>' + safe(list.name) + '</h1><p>' + (list.plannedDate ? 'Compra prevista para ' + dateLabel(list.plannedDate) : 'Sin fecha definida') + (list.storeName ? ' · ' + safe(list.storeName) : '') + '</p></div><div class="list-progress-circle" style="--progress:' + progress.percent + '%"><strong>' + progress.percent + '%</strong></div></div>' +
-      '<div class="surface-panel list-add-panel"><form data-form="list-item" class="inline-add-form"><label class="field grow"><span>Producto que necesitas</span><input name="name" placeholder="Ej. Leche entera" required maxlength="100"></label><label class="field qty-field"><span>Cantidad</span><input name="quantity" type="number" min="0.01" step="0.01" value="1" required></label><label class="field unit-field"><span>Unidad</span><input name="unit" value="unidad" maxlength="24"></label><button class="btn btn-primary add-inline-btn" type="submit">' + icon('plus', 16) + 'Añadir</button></form></div>' +
+      '<div class="surface-panel list-add-panel"><form data-form="list-item" class="inline-add-form"><label class="field grow"><span>Producto que necesitas</span><input name="name" placeholder="Ej. Naranja, tomate, lechuga" required maxlength="100">' + photoPreviewField() + '</label><label class="field qty-field"><span>Cantidad</span><input name="quantity" type="number" min="0.01" step="0.01" value="1" required></label><label class="field unit-field"><span>Unidad</span><input name="unit" value="unidad" maxlength="24"></label><button class="btn btn-primary add-inline-btn" type="submit">' + icon('plus', 16) + 'Añadir</button></form></div>' +
       '<section class="surface-panel list-items-panel"><div class="panel-heading"><div><span class="eyebrow">PRODUCTOS</span><h3>' + progress.done + ' de ' + progress.total + ' completados</h3></div><span class="subtle-text">' + (list.budget ? 'Presupuesto ' + money(list.budget) : 'Sin presupuesto') + '</span></div>' +
       (items || '<div class="panel-empty"><span>' + icon('cart', 22) + '</span><strong>Empieza añadiendo productos</strong><small>Tu lista se irá organizando a medida que avances.</small></div>') +
       '<div class="list-footer-actions"><button class="btn btn-secondary" data-action="duplicate-list">' + icon('grid', 15) + 'Duplicar</button><button class="btn btn-secondary" data-action="make-purchase">' + icon('cart', 15) + 'Preparar compra</button>' +
@@ -241,8 +266,9 @@ function purchaseTaxSummary(items) {
     '</strong></div><div class="tax-summary-line"><span>ITBMS</span><strong>' + money(breakdown.itbms) + '</strong></div>';
 }
 function renderShopping() {
+  const draftFlags = readPurchaseDraftFlags();
   const storeSelect = '<select name="storeId">' + storeOptions(selectedPurchaseStoreId) + '</select>';
-  const draftRows = purchaseDraft.map((item, index) => '<div class="draft-line"><div class="draft-product-copy"><strong>' + safe(item.name) + '</strong><div class="draft-quantity-control"><span>Cantidad</span><button type="button" class="draft-qty-button" data-action="draft-qty-minus" data-index="' + index + '" aria-label="Restar una unidad">−</button><input type="number" min="0.01" step="1" inputmode="decimal" aria-label="Cantidad de ' + safe(item.name) + '" data-draft-qty="' + index + '" value="' + item.quantity + '"><button type="button" class="draft-qty-button" data-action="draft-qty-plus" data-index="' + index + '" aria-label="Sumar una unidad">+</button><small>' + safe(item.unit) + '</small></div><label class="draft-price-field"><span>Precio unitario</span><input type="number" min="0" step="0.01" inputmode="decimal" placeholder="" aria-label="Precio unitario de ' + safe(item.name) + '" data-draft-price="' + index + '" value="' + (Number(item.unitPrice) > 0 ? Number(item.unitPrice) : '') + '"></label><label class="draft-tax-field"><span>ITBMS</span><select data-draft-tax="' + index + '" aria-label="ITBMS de ' + safe(item.name) + '">' + itbmsOptions(item.taxRate ?? 0) + '</select></label>' +
+  const draftRows = purchaseDraft.map((item, index) => '<div class="draft-line">' + productThumb(item.name) + '<div class="draft-product-copy"><strong>' + safe(item.name) + '</strong><div class="draft-quantity-control"><span>Cantidad</span><button type="button" class="draft-qty-button" data-action="draft-qty-minus" data-index="' + index + '" aria-label="Restar una unidad">−</button><input type="number" min="0.01" step="1" inputmode="decimal" aria-label="Cantidad de ' + safe(item.name) + '" data-draft-qty="' + index + '" value="' + item.quantity + '"><button type="button" class="draft-qty-button" data-action="draft-qty-plus" data-index="' + index + '" aria-label="Sumar una unidad">+</button><small>' + safe(item.unit) + '</small></div><label class="draft-price-field"><span>Precio unitario</span><input type="number" min="0" step="0.01" inputmode="decimal" placeholder="" aria-label="Precio unitario de ' + safe(item.name) + '" data-draft-price="' + index + '" value="' + (Number(item.unitPrice) > 0 ? Number(item.unitPrice) : '') + '"></label><label class="draft-tax-field"><span>ITBMS</span><select data-draft-tax="' + index + '" aria-label="ITBMS de ' + safe(item.name) + '">' + itbmsOptions(item.taxRate ?? 0) + '</select></label>' +
     '<label class="draft-tax-included"><input type="checkbox" data-draft-tax-included="' + index + '" ' + (item.taxIncluded ? 'checked' : '') + '>Precio incluye ITBMS</label></div><strong class="draft-line-total" data-line-total="' + index + '">' + money(purchaseLineBreakdown(item).total) + '</strong><button class="icon-button danger-ghost" data-action="remove-draft-line" data-index="' + index + '" aria-label="Quitar ' + safe(item.name) + '">' + icon('close', 15) + '</button></div>').join('');
   const draftTotal = computePurchaseTotal(purchaseDraft);
   const history = workspace.purchases.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).map(item =>
@@ -251,26 +277,30 @@ function renderShopping() {
   return sectionHeading('REGISTRA LO QUE REALMENTE COMPRASTE', 'Comprar', 'Introduce los importes de tu recibo. Los precios siempre los escribes tú.', null, '') +
     '<div class="buy-layout"><section class="surface-panel purchase-builder"><div class="panel-heading"><div><span class="eyebrow">NUEVA OPERACIÓN</span><h3>Detalle de compra</h3></div><span class="step-chip">01 · Registro</span></div>' +
     '<div class="form-grid"><label class="field"><span>Establecimiento</span>' + storeSelect + '</label><label class="field"><span>Fecha de compra</span><input id="purchase-date" type="date" value="' + (selectedPurchaseDate || today()) + '"></label></div>' +
-    '<form data-form="purchase-line" class="purchase-line-form"><div class="form-grid purchase-fields"><label class="field span-two"><span>Producto</span><input name="name" list="purchase-catalog-names" placeholder="Nombre del producto" maxlength="100" required><datalist id="purchase-catalog-names">' + workspace.products.filter(row => row.active !== false).map(row => '<option value="' + safe(row.name) + '"></option>').join('') + '</datalist></label><label class="field"><span>Cantidad</span><input name="quantity" type="number" min="0.01" step="0.01" value="1" required></label><label class="field"><span>Unidad</span><input name="unit" value="unidad" maxlength="24"></label><label class="field"><span>Precio unitario</span><input name="unitPrice" type="number" min="0" step="0.01" placeholder="0.00" required></label><label class="field"><span>Descuento total</span><input name="discount" type="number" min="0" step="0.01" value="0"></label><label class="field"><span>ITBMS</span><select name="taxRate">' + itbmsOptions('auto', true) + '</select></label><label class="check-option tax-form-option"><input name="taxIncluded" type="checkbox"><span>Precio ya incluye impuesto</span></label></div><p class="tax-hint">Automático propone 0% en alimentos y 7% en artículos gravados. Verifica la tasa en el recibo.</p><button class="btn btn-secondary btn-wide" type="submit">' + icon('plus', 16) + 'Añadir producto a la compra</button></form>' +
+    '<form data-form="purchase-line" class="purchase-line-form"><div class="form-grid purchase-fields"><label class="field span-two"><span>Producto</span><input name="name" list="purchase-catalog-names" placeholder="Ej. Naranja, tomate, lechuga" maxlength="100" required>' + photoPreviewField() + '<datalist id="purchase-catalog-names">' + workspace.products.filter(row => row.active !== false).map(row => '<option value="' + safe(row.name) + '"></option>').join('') + '</datalist></label><label class="field"><span>Cantidad</span><input name="quantity" type="number" min="0.01" step="0.01" value="1" required></label><label class="field"><span>Unidad</span><input name="unit" value="unidad" maxlength="24"></label><label class="field"><span>Precio unitario</span><input name="unitPrice" type="number" min="0" step="0.01" placeholder="0.00" required></label><label class="field"><span>Descuento total</span><input name="discount" type="number" min="0" step="0.01" value="0"></label><label class="field"><span>ITBMS</span><select name="taxRate">' + itbmsOptions('auto', true) + '</select></label><label class="check-option tax-form-option"><input name="taxIncluded" type="checkbox"><span>Precio ya incluye impuesto</span></label></div><p class="tax-hint">Automático propone 0% en alimentos y 7% en artículos gravados. Verifica la tasa en el recibo.</p><button class="btn btn-secondary btn-wide" type="submit">' + icon('plus', 16) + 'Añadir producto a la compra</button></form>' +
     '<div class="draft-list"><div class="draft-title"><strong>Productos registrados</strong><span>' + purchaseDraft.length + '</span></div>' + (draftRows || '<p class="draft-empty">Aún no has agregado productos a esta compra.</p>') + '</div>' +
-    '<div class="purchase-summary"><div id="purchase-draft-breakdown">' + purchaseTaxSummary(purchaseDraft) + '</div><div><span>Total de la compra con ITBMS</span><strong id="purchase-draft-total">' + money(draftTotal) + '</strong></div><label class="check-option"><input id="purchase-paid" type="checkbox" checked><span>Compra pagada</span></label><label class="check-option"><input id="purchase-to-inventory" type="checkbox" checked><span>Sumar productos al inventario</span></label><button class="btn btn-primary btn-wide" data-action="confirm-purchase" ' + (!purchaseDraft.length || purchaseSaving ? 'disabled' : '') + '>' + (purchaseSaving ? 'Guardando compra…' : 'Confirmar y guardar compra') + ' ' + icon('arrow', 16) + '</button></div></section>' +
+    '<div class="purchase-summary"><div id="purchase-draft-breakdown">' + purchaseTaxSummary(purchaseDraft) + '</div><div><span>Total de la compra con ITBMS</span><strong id="purchase-draft-total">' + money(draftTotal) + '</strong></div><label class="check-option"><input id="purchase-paid" type="checkbox" ' + (draftFlags.paid ? 'checked' : '') + (!purchaseDraft.length || purchaseSaving ? ' disabled' : '') + '><span>Compra pagada</span></label><label class="check-option"><input id="purchase-to-inventory" type="checkbox" ' + (draftFlags.addInventory ? 'checked' : '') + (!purchaseDraft.length || purchaseSaving ? ' disabled' : '') + '><span>Sumar productos al inventario</span></label><button class="btn btn-primary btn-wide" data-action="confirm-purchase" ' + (!purchaseDraft.length || purchaseSaving ? 'disabled' : '') + '>' + (purchaseSaving ? 'Guardando compra…' : 'Confirmar y guardar compra') + ' ' + icon('arrow', 16) + '</button></div></section>' +
     '<aside class="buy-aside"><div class="aside-card"><span class="aside-icon">' + icon('shield', 20) + '</span><strong>Registro transparente</strong><p>Este módulo no consulta tiendas ni descarga precios. Cada importe proviene de lo que introduces.</p></div><div class="aside-card"><span class="aside-icon">' + icon('box', 20) + '</span><strong>Inventario conectado</strong><p>Al confirmar, puedes sumar los productos al inventario con un movimiento registrado.</p></div></aside></div>' +
+    (purchaseDraft.length ? '<div class="purchase-mobile-summary"><div><small>Total con ITBMS</small><strong class="purchase-mobile-total" id="purchase-mobile-total">' + money(draftTotal) + '</strong></div><button type="button" class="btn btn-primary" data-action="review-purchase">Revisar compra</button></div>' : '') +
     '<section class="surface-panel history-panel"><div class="panel-heading"><div><span class="eyebrow">REGISTRO REAL</span><h3>Compras recientes</h3></div><span class="period-chip">' + workspace.purchases.length + ' registros</span></div>' + (history || '<div class="panel-empty"><span>' + icon('cart', 22) + '</span><strong>Aún no tienes compras guardadas</strong><small>Las compras confirmadas se conservarán en tu historial.</small></div>') + '</section>';
 }
 function renderInventory() {
   const alerts = inventoryAlerts(workspace.inventory);
-  const filtered = workspace.inventory.filter(row => normalizeText(row.name + ' ' + (row.category || '') + ' ' + (row.location || '')).includes(normalizeText(searchValue)));
+  const focusIds = inventoryFilter === 'low' ? new Set([...alerts.low,...alerts.empty].map(x=>x.id))
+    : inventoryFilter === 'expiry' ? new Set([...alerts.expiring,...alerts.expired].map(x=>x.id)) : null;
+  const filtered = workspace.inventory.filter(row => (!focusIds || focusIds.has(row.id)) && normalizeText(row.name + ' ' + (row.category || '') + ' ' + (row.location || '')).includes(normalizeText(searchValue)));
   const rows = filtered.map(row => {
     const qty = Number(row.quantity) || 0;
     const minimum = Number(row.minimum) || 0;
     const status = row.expiryDate && row.expiryDate < today() ? 'Vencido' : qty <= 0 ? 'Agotado' : qty <= minimum ? 'Stock bajo' : 'Disponible';
     const klass = status === 'Disponible' ? 'chip-done' : status === 'Stock bajo' ? 'chip-warn' : 'chip-danger';
-    return '<article class="inventory-row"><span class="product-avatar">' + icon('box', 19) + '</span><div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.category || 'Sin categoría') + ' · ' + safe(row.location || 'Sin ubicación') + (row.expiryDate ? ' · Vence ' + dateLabel(row.expiryDate) : '') + '</small><span class="status-chip ' + klass + '">' + status + '</span></div><div class="stock-count"><strong>' + qty + '</strong><small>' + safe(row.unit || 'unidad') + '</small></div><div class="stock-actions"><button class="stock-btn" data-action="stock-in" data-id="' + row.id + '" aria-label="Agregar una unidad">+</button><button class="stock-btn" data-action="stock-out" data-id="' + row.id + '" aria-label="Consumir una unidad">−</button><button class="icon-button" data-action="adjust-inventory" data-id="' + row.id + '" aria-label="Ajustar inventario">' + icon('settings', 16) + '</button></div></article>';
+    return '<article class="inventory-row">' + productThumb(row.name) + '<div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.category || 'Sin categoría') + ' · ' + safe(row.location || 'Sin ubicación') + (row.expiryDate ? ' · Vence ' + dateLabel(row.expiryDate) : '') + '</small><span class="status-chip ' + klass + '">' + status + '</span></div><div class="stock-count"><strong>' + qty + '</strong><small>' + safe(row.unit || 'unidad') + '</small></div><div class="stock-actions"><button class="stock-btn" data-action="stock-in" data-id="' + row.id + '" aria-label="Agregar una unidad">+</button><button class="stock-btn" data-action="stock-out" data-id="' + row.id + '" aria-label="Consumir una unidad">−</button><button class="icon-button" data-action="adjust-inventory" data-id="' + row.id + '" aria-label="Ajustar inventario">' + icon('settings', 16) + '</button></div></article>';
   }).join('');
   return sectionHeading('EXISTENCIAS DE TU HOGAR', 'Inventario', 'Conoce qué tienes, dónde está y cuándo necesitas reponerlo.', 'new-inventory', 'Añadir producto') +
     '<div class="inventory-kpis"><div><span>Total de productos</span><strong>' + workspace.inventory.length + '</strong></div><div><span>Stock bajo</span><strong>' + (alerts.low.length + alerts.empty.length) + '</strong></div><div><span>Vencidos</span><strong>' + alerts.expired.length + '</strong></div><div><span>Por vencer</span><strong>' + alerts.expiring.length + '</strong></div></div>' +
     '<section class="surface-panel inventory-panel"><div class="panel-heading"><div><span class="eyebrow">CONTROL DE EXISTENCIAS</span><h3>Productos en casa</h3></div><label class="search-field">' + icon('search', 16) + '<input id="inventory-search" type="search" value="' + safe(searchValue) + '" placeholder="Buscar producto"></label></div>' +
-    (rows || emptyState('Inventario vacío', 'Añade productos y registra entradas o consumos para conocer tus existencias.', 'new-inventory', 'Añadir primer producto')) + '</section>' +
+    '<div class="filter-pills" role="group" aria-label="Filtrar inventario">' + [['all','Todos'],['low','Reponer'],['expiry','Por vencer / vencidos']].map(([value,label]) => '<button type="button" class="filter-pill ' + (inventoryFilter === value ? 'active' : '') + '" aria-pressed="' + (inventoryFilter === value) + '" data-action="filter-inventory" data-filter="' + value + '">' + label + '</button>').join('') + '</div>' +
+    (rows || (workspace.inventory.length ? '<p class="panel-empty">No hay productos para este filtro.</p>' : '') || emptyState('Inventario vacío', 'Añade productos y registra entradas o consumos para conocer tus existencias.', 'new-inventory', 'Añadir primer producto')) + '</section>' +
     '<p class="data-note">Cada entrada, consumo o ajuste queda registrado en los movimientos de inventario.</p>';
 }
 const DEFAULT_FINANCE_CATEGORIES = ['Hogar', 'Servicios', 'Transporte', 'Salud', 'Educación', 'Otros'];
@@ -299,15 +329,19 @@ function renderFinance() {
 }
 function renderActivity() {
   const filter = normalizeText(searchValue);
-  const rows = workspace.activity.filter(row => normalizeText(row.module + ' ' + row.action + ' ' + row.description).includes(filter)).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).map(row =>
+  const modules = [...new Set(workspace.activity.map(row=>row.module).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+  const rows = workspace.activity.filter(row => (!activityModule || row.module === activityModule) &&
+    (!activityDate || String(row.createdAt || '').slice(0,7) === activityDate) && normalizeText(row.module + ' ' + row.action + ' ' + row.description).includes(filter)).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).map(row =>
     '<div class="timeline-row"><span class="timeline-dot"></span><div class="timeline-content"><div><strong>' + safe(row.description) + '</strong><span class="timeline-module">' + safe(row.module) + '</span></div><small>' + new Date(row.createdAt).toLocaleString('es-PA', { dateStyle: 'medium', timeStyle: 'short' }) + '</small></div></div>'
   ).join('');
   return sectionHeading('HISTORIAL CENTRALIZADO', 'Actividad', 'Consulta los cambios y operaciones realizados dentro de tu espacio.', null, '') +
-    '<section class="surface-panel timeline-panel"><div class="panel-heading"><div><span class="eyebrow">REGISTRO DE OPERACIONES</span><h3>Todo lo que ha ocurrido</h3></div><label class="search-field">' + icon('search', 16) + '<input id="activity-search" type="search" value="' + safe(searchValue) + '" placeholder="Filtrar historial"></label></div>' +
+    '<section class="surface-panel timeline-panel"><div class="panel-heading"><div><span class="eyebrow">REGISTRO DE OPERACIONES</span><h3>Todo lo que ha ocurrido</h3></div><label class="search-field">' + icon('search', 16) + '<input id="activity-search" type="search" value="' + safe(searchValue) + '" placeholder="Buscar en el historial"></label></div>' +
+    '<div class="form-grid"><label class="field"><span>Módulo</span><select id="activity-module"><option value="">Todos los módulos</option>' + modules.map(m => '<option value="' + safe(m) + '" ' + (m === activityModule ? 'selected' : '') + '>' + safe(m) + '</option>').join('') + '</select></label><label class="field"><span>Mes</span><input type="month" id="activity-date" value="' + safe(activityDate) + '"></label></div>' +
     (rows || '<div class="panel-empty"><span>' + icon('clock', 22) + '</span><strong>Sin movimientos registrados</strong><small>Cuando realices operaciones, aparecerán aquí en orden cronológico.</small></div>') + '</section>';
 }
 function renderMore() {
   const links = [
+    { id: 'finanzas', title: 'Finanzas', text: 'Presupuesto y gastos.', icon: 'wallet' },
     { id: 'actividad', title: 'Actividad', text: 'Historial de operaciones y cambios.', icon: 'clock' },
     { id: 'catalogo', title: 'Catálogo de productos', text: 'Organiza productos, categorías y unidades.', icon: 'grid' },
     { id: 'establecimientos', title: 'Establecimientos', text: 'Administra los lugares donde compras.', icon: 'store' },
@@ -319,73 +353,57 @@ function renderMore() {
 }
 function renderCatalog() {
   const rows = workspace.products.filter(row => row.active !== false && normalizeText(row.name + ' ' + (row.category || '')).includes(normalizeText(searchValue))).map(row =>
-    '<div class="catalog-row"><span class="product-avatar">' + icon('grid', 18) + '</span><div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.category || 'Sin categoría') + ' · ' + safe(row.unit || 'unidad') + ' · ITBMS ' + (validTaxRate(row.taxRate) ? row.taxRate + '%' : 'sin clasificar') + '</small></div><button class="btn btn-secondary btn-small" data-action="edit-product-tax" data-id="' + safe(row.id) + '">ITBMS</button><button class="icon-button danger-ghost" data-action="deactivate-product" data-id="' + row.id + '" aria-label="Desactivar producto">' + icon('close', 16) + '</button></div>'
+    '<div class="catalog-row">' + productThumb(row.name) + '<div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.category || 'Sin categoría') + ' · ' + safe(row.unit || 'unidad') + ' · ITBMS ' + (validTaxRate(row.taxRate) ? row.taxRate + '%' : 'sin clasificar') + '</small></div><button class="btn btn-secondary btn-small" data-action="edit-product-tax" data-id="' + safe(row.id) + '">ITBMS</button><button class="icon-button danger-ghost" data-action="deactivate-product" data-id="' + row.id + '" aria-label="Desactivar producto">' + icon('close', 16) + '</button></div>'
   ).join('');
   return sectionHeading('CATÁLOGO CENTRAL', 'Productos', 'Un solo catálogo para listas, compras e inventario. Sin registros duplicados.', 'new-product', 'Nuevo producto') +
     '<section class="surface-panel inventory-panel"><div class="panel-heading"><div><span class="eyebrow">PRODUCTOS ACTIVOS</span><h3>' + workspace.products.filter(row => row.active !== false).length + ' productos</h3></div><label class="search-field">' + icon('search', 16) + '<input id="catalog-search" type="search" value="' + safe(searchValue) + '" placeholder="Buscar"></label></div>' +
     (rows || emptyState('Catálogo vacío', 'Añade tus productos más habituales para reutilizarlos en listas y compras.', 'new-product', 'Crear producto')) + '</section>';
 }
 function renderStores() {
-  const rows = workspace.stores.map(row => '<div class="catalog-row"><span class="product-avatar store-avatar">' + icon('store', 18) + '</span><div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.location || 'Sin ubicación adicional') + '</small></div><button class="icon-button danger-ghost" data-action="delete-store" data-id="' + row.id + '" aria-label="Eliminar establecimiento">' + icon('close', 16) + '</button></div>').join('');
+  const seenAt = new Map();
+  for (const purchase of workspace.purchases) {
+    if (purchase.storeId && purchase.date > (seenAt.get(purchase.storeId) || '')) seenAt.set(purchase.storeId, purchase.date);
+  }
+  const rows = workspace.stores.map(row => {
+    const archived = row.active === false;
+    const prior = seenAt.get(row.id);
+    return '<div class="catalog-row"><span class="product-avatar store-avatar">' + icon('store', 18) +
+      '</span><div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.location || 'Sin ubicación adicional') +
+      (prior ? ' · Última compra: ' + safe(dateLabel(prior)) : '') + '</small></div>' +
+      '<button class="btn btn-secondary btn-small" data-action="delete-store" data-archive="' + String(!archived) + '" data-id="' +
+      safe(row.id) + '">' + (archived ? 'Reactivar' : 'Archivar') + '</button></div>';
+  }).join('');
   return sectionHeading('LUGARES DE COMPRA', 'Establecimientos', 'Guarda los lugares donde sueles realizar tus compras.', 'new-store', 'Añadir establecimiento') +
     '<section class="surface-panel inventory-panel"><div class="panel-heading"><div><span class="eyebrow">TUS ESTABLECIMIENTOS</span><h3>' + workspace.stores.length + ' registrados</h3></div></div>' +
     (rows || emptyState('Sin establecimientos', 'Registra tiendas o comercios para asociarlos a tus compras.', 'new-store', 'Añadir primero')) + '</section>';
 }
+let comparisonCache;
 function renderPriceComparison() {
-  const products = new Map();
-  for (const purchase of workspace.purchases) {
-    if (!purchase.storeId || !Array.isArray(purchase.items)) continue;
-    const storeName = purchase.storeName || workspace.stores.find(row => row.id === purchase.storeId)?.name || 'Establecimiento';
-    for (const item of purchase.items) {
-      const name = normalizeText(item.name || '');
-      const unit = normalizeText(item.unit || 'unidad');
-      const price = Number(item.unitPrice);
-      if (!name || !(Number(item.quantity) > 0) || !Number.isFinite(price) || price < 0) continue;
-      const key = name + '|' + unit;
-      if (!products.has(key)) products.set(key, { name: item.name, unit: item.unit || 'unidad', stores: new Map() });
-      const stores = products.get(key).stores;
-      const timestamp = String(purchase.date || '') + '|' + String(purchase.createdAt || purchase.updatedAt || '') + '|' + String(purchase.id || '');
-      const prior = stores.get(purchase.storeId);
-      if (!prior || timestamp > prior.timestamp) stores.set(purchase.storeId, { id: purchase.storeId, name: storeName, price, timestamp });
-    }
+  if (comparisonCache?.purchases !== workspace.purchases || comparisonCache?.stores !== workspace.stores) {
+    comparisonCache = { purchases: workspace.purchases, stores: workspace.stores, result: comparePaidPrices(workspace.purchases, workspace.stores) };
   }
-  const comparable = [...products.values()].filter(product => product.stores.size >= 2).sort((a,b) => a.name.localeCompare(b.name,'es'));
-  if (!comparable.length) return '<section class="surface-panel compare-premium"><h3>📊 Análisis de precios</h3><p>Compra el mismo producto y presentación en dos establecimientos para activar la comparación automática.</p></section>';
-  const colors = ['#f43f69','#ffb020','#2584fa','#8c46e8','#14b884','#dc7c55','#6477b8','#a38b55'];
-  const storeMap = new Map();
-  for (const product of comparable) for (const [id,entry] of product.stores) if (!storeMap.has(id)) storeMap.set(id,entry.name);
-  const stores = [...storeMap].map(([id,name])=>({id,name}));
-  const complete = comparable.filter(product => stores.every(store => product.stores.has(store.id)));
-  const sums = stores.map(store => ({...store,total:complete.reduce((sum,product)=>sum+product.stores.get(store.id).price,0)}));
-  const eligible = complete.length ? complete : comparable;
-  const wins = new Map(stores.map(store=>[store.id,0]));
-  for (const product of eligible) {
-    const entries = [...product.stores.values()];
-    const min = Math.min(...entries.map(entry=>entry.price));
-    const winners = entries.filter(entry=>Math.abs(entry.price-min)<0.000001);
-    for (const entry of winners) wins.set(entry.id,(wins.get(entry.id)||0)+1/winners.length);
-  }
-  const totalWins = [...wins.values()].reduce((a,b)=>a+b,0);
-  let offset = 0;
-  const slices = stores.map((store,index)=>{
-    const share = totalWins ? (wins.get(store.id)||0)/totalWins*100 : 0;
-    const from=offset;offset+=share;
-    return colors[index%colors.length]+' '+from.toFixed(3)+'% '+offset.toFixed(3)+'%';
+  const { rows, comparable, basket } = comparisonCache.result;
+  const header = '<div class="panel-heading"><div><span class="eyebrow">TUS COMPRAS REGISTRADAS</span><h3>Comparar precios</h3></div>' +
+    (basket.length ? '<span class="period-chip">' + basket.length + ' en la canasta</span>' : '') + '</div>';
+  const max = Math.max(0.01, ...rows.map(r => r.total || 0));
+  const legends = rows.map(row => {
+    const range = row.from === row.to ? dateLabel(row.to) : dateLabel(row.from) + ' – ' + dateLabel(row.to);
+    const px = row.total === null ? 0 : Math.min(100, row.total / max * 100);
+    return '<div class="compare-v3-row"><i aria-hidden="true" class="compare-v3-ring" style="--fill:' + px.toFixed(2) +
+      '%"></i><div><strong>' + safe(row.name) + '</strong><small>' + (basket.length ? basket.length + ' producto(s) · ' : row.coverage + ' de ' + comparable.length + ' · ') +
+      safe(range) + '</small></div><b>' + (row.total === null ? 'Datos parciales' : money(row.total)) + '</b></div>';
   });
-  const legend = stores.map((store,index)=>'<div class="compare-premium-legend-row"><i style="background:'+colors[index%colors.length]+'"></i><span>'+safe(store.name)+'</span><strong>'+((wins.get(store.id)||0)/totalWins*100).toFixed(1)+'%</strong></div>').join('');
-  const sorted = sums.slice().sort((a,b)=>a.total-b.total);
-  const best = complete.length ? sorted[0] : null;
-  const saving = complete.length > 1 ? sorted[sorted.length-1].total-sorted[0].total : 0;
-  const tableRows = comparable.map(product=>{
-    const values = [...product.stores.values()];
-    const minimum = Math.min(...values.map(value=>value.price));
-    return '<tr><th>'+safe(product.name)+' <small>'+safe(product.unit)+'</small></th>'+stores.map(store=>{
-      const entry=product.stores.get(store.id);
-      return '<td'+(entry && entry.price===minimum?' class="compare-premium-low"':'')+'>'+(entry?money(entry.price):'—')+'</td>';
-    }).join('')+'</tr>';
-  }).join('');
-  const columns = stores.map((store,index)=>'<th style="--store-color:'+colors[index%colors.length]+'">'+safe(store.name)+'</th>').join('');
-  return '<section class="surface-panel compare-premium"><div class="compare-premium-header"><div><span>✦ COMPARADOR INTELIGENTE</span><h3>Análisis de precios</h3><p>Comparación de tus compras por establecimiento</p></div><span class="compare-premium-count">'+comparable.length+' productos</span></div><div class="compare-premium-content"><div class="compare-premium-chart"><div class="compare-premium-donut" style="background:conic-gradient('+slices.join(',')+')"><div><strong>'+comparable.length+'</strong><small>productos comparables</small></div></div><div class="compare-premium-legend">'+legend+'</div></div><div class="compare-premium-highlights"><article class="compare-premium-best"><span>🏆 Establecimiento más económico</span><strong>'+(best?safe(best.name):'Comparación parcial')+'</strong><small>'+(best?'Para '+complete.length+' productos disponibles en todas las tiendas':'Faltan precios de algunos productos en las tiendas')+'</small></article><article class="compare-premium-saving"><span>💰 Diferencia máxima de canasta</span><strong>'+(best?money(saving):'—')+'</strong><small>Entre tiendas con la misma canasta de productos</small></article></div></div><details class="compare-premium-details"><summary>Ver tabla comparativa de precios <span>⌄</span></summary><div class="compare-premium-table-wrap"><table><thead><tr><th>Producto</th>'+columns+'</tr></thead><tbody>'+tableRows+'</tbody></table></div></details><p class="compare-premium-note">El círculo muestra el porcentaje de productos con menor precio por tienda (empates repartidos). La canasta y el ahorro solo se calculan cuando todos los establecimientos tienen precios de los mismos productos. Se usan únicamente compras guardadas y precios unitarios del mismo nombre y presentación, sin inventar precios faltantes.</p></section>';
+  const details = comparable.length ? '<details class="compare-premium-details"><summary>Ver detalle de precios</summary>' +
+    comparable.map(p => '<div class="compare-v3-detail"><strong>' + safe(p.name) + ' · ' + safe(p.unit) + '</strong><ul>' +
+      rows.map(row => { const o = p.observations.get(row.id); return '<li>' + safe(row.name) + ': ' +
+        (o ? money(o.price) + ' · ' + safe(dateLabel(o.date)) : 'sin precio comparable') + '</li>'; }).join('') +
+      '</ul></div>').join('') + '</details>' : '';
+  return '<section class="surface-panel compare-v3">' + header +
+    (legends.length ? legends.slice(0, 4).join('') + (legends.length > 4 ? '<details><summary>Ver otros establecimientos</summary>' + legends.slice(4).join('') + '</details>' : '') +
+      '<p class="panel-footnote">' + (basket.length ? 'Precio pagado por una unidad registrada de cada producto equivalente, con descuentos e ITBMS. El anillo compara el total con el mayor de la misma canasta.' :
+        'Aún no hay una canasta completa en común. No se declara una tienda más económica.') + '</p>' + details
+      : '<p class="panel-footnote">Compara productos con la misma presentación y unidad cuando tengan compras pagadas con precio verificable en dos tiendas.</p>') +
+    '<p class="panel-footnote">Datos históricos de tus compras, no precios en vivo.</p></section>';
 }
 function renderReports() {
   const month = monthKey();
@@ -486,9 +504,9 @@ function modalHtml() {
     let inner = '';
     if (!editing) {
       const lines = (purchase.items || []).map(item =>
-        '<div class="saved-purchase-view-row"><div><strong>' + safe(item.name) + '</strong><small>' +
+        '<div class="saved-purchase-view-row"><div class="saved-product-media">' + productThumb(item.name) + '<div><strong>' + safe(item.name) + '</strong><small>' +
         safe(item.quantity) + ' ' + safe(item.unit || 'unidad') + ' × ' + money(item.unitPrice) + ' · ITBMS ' + (item.taxRate === undefined ? 'no desglosado' : (item.taxRate + '%')) + (item.taxIncluded ? ' incluido' : '') +
-        (Number(item.discount) ? ' · descuento ' + money(item.discount) : '') + '</small></div><strong>' +
+        (Number(item.discount) ? ' · descuento ' + money(item.discount) : '') + '</small></div></div><strong>' +
         money(purchaseLineBreakdown(item).total) + '</strong></div>'
       ).join('');
       const receipts = purchaseReceiptState.purchaseId === purchase.id ? purchaseReceiptState : { loading: true, items: [], error: '' };
@@ -535,7 +553,7 @@ function modalHtml() {
     } else {
       const edited = modalData.editForm;
       if (!edited) return '';
-      const savedStore = edited.storeId && !workspace.stores.some(row => row.id === edited.storeId)
+      const savedStore = edited.storeId && !workspace.stores.some(row => row.id === edited.storeId && row.active !== false)
         ? '<option value="' + safe(edited.storeId) + '" selected>' + safe(purchase.storeName || 'Establecimiento anterior') + ' (archivado)</option>' : '';
       const lines = edited.items.map((item, index) =>
         '<div class="saved-purchase-edit-row">' +
@@ -611,16 +629,16 @@ function render() {
     return;
   }
   const page = viewContent();
-  root.innerHTML = '<div class="app-shell">' + sidebar() + '<main class="main-workspace"><header class="topbar"><div class="topbar-title"><span class="eyebrow">MI COMPRA 2.0</span><strong>' + safe(pageTitle()) + '</strong></div><div class="topbar-actions">' + statusLabel() + '<button class="icon-button notification-button" data-action="navigate" data-view="actividad" aria-label="Actividad">' + icon('bell', 19) + (workspace.activity.length ? '<i></i>' : '') + '</button><button class="account-button" data-action="open-auth"><span class="account-mini-avatar">' + initials(store.getUser()?.email) + '</span><span>' + safe(store.getUser()?.email ? store.getUser().email.split('@')[0] : 'Mi cuenta') + '</span>' + icon('chevron', 14) + '</button></div></header><div class="page-container">' + page + '<footer class="app-footer"><span>Mi Compra 2.0</span><span>Planifica · Compra · Controla</span></footer></div></main>' + mobileNav() + '<div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></div>';
+  root.innerHTML = '<div class="app-shell' + (currentView === 'comprar' && purchaseDraft.length ? ' has-purchase-summary' : '') + '">' + sidebar() + '<main class="main-workspace"><header class="topbar"><div class="topbar-title"><span class="eyebrow">MI COMPRA 2.0</span><strong>' + safe(pageTitle()) + '</strong></div><div class="topbar-actions">' + statusLabel() + '<button class="icon-button notification-button" data-action="navigate" data-view="actividad" aria-label="Actividad">' + icon('bell', 19) + (workspace.activity.length ? '<i></i>' : '') + '</button><button class="account-button" data-action="open-auth"><span class="account-mini-avatar">' + initials(store.getUser()?.email) + '</span><span>' + safe(store.getUser()?.email ? store.getUser().email.split('@')[0] : 'Mi cuenta') + '</span>' + icon('chevron', 14) + '</button></div></header><div class="page-container">' + page + '<footer class="app-footer"><span>Mi Compra 2.2.0 · Mercado claro</span><span>Planifica · Compra · Controla</span></footer></div></main>' + mobileNav() + '<div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></div>';
 }
 function openModal(name, data = {}) { modalName = name; modalData = data; render(); }
 function closeModal() { modalName = null; modalData = {}; render(); }
-function findOrCreateProduct(name, unit, category = '') {
+function findOrCreateProduct(name, unit, category = '', target = workspace) {
   const normalized = normalizeText(name);
-  let product = workspace.products.find(row => normalizeText(row.name) === normalized);
+  let product = target.products.find(row => normalizeText(row.name) === normalized);
   if (!product) {
     product = { id: createId('prd'), name: String(name).trim(), category, unit: unit || 'unidad', taxRate: taxRateForNewItem({ name, category }, []), active: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-    workspace.products.unshift(product);
+    target.products.unshift(product);
   }
   return product;
 }
@@ -987,6 +1005,10 @@ function handleAction(action, target) {
       try { store.removeSharedDraftLine(item.id); render(); }
       catch (error) { showToast(error.message, 'info'); }
     }
+  } else if (action === 'review-purchase') {
+    const summary = document.querySelector('.purchase-summary');
+    summary?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    document.getElementById('purchase-paid')?.focus({ preventScroll: true });
   } else if (action === 'confirm-purchase') confirmPurchase();
   else if (action === 'stock-in' || action === 'stock-out') {
     const row = workspace.inventory.find(item => item.id === id);
@@ -1017,10 +1039,14 @@ function handleAction(action, target) {
     }
   } else if (action === 'delete-store') {
     const row = workspace.stores.find(item => item.id === id);
-    if (row && window.confirm('¿Retirar "' + row.name + '" de tus establecimientos? El historial de compras se conserva.')) {
-      workspace.stores = workspace.stores.filter(item => item.id !== id);
-      logActivity('Establecimientos', 'Establecimiento eliminado', row.name);
-      persist('Establecimiento retirado.');
+    if (row && target.dataset.archive === 'false') {
+      row.active = true; row.updatedAt = new Date().toISOString();
+      logActivity('Establecimientos', 'Establecimiento reactivado', row.name);
+      persist('Establecimiento reactivado.');
+    } else if (row && window.confirm('¿Archivar "' + row.name + '"? Sus compras y recibos históricos se conservan.')) {
+      row.active = false; row.updatedAt = new Date().toISOString();
+      logActivity('Establecimientos', 'Establecimiento archivado', row.name);
+      persist('Establecimiento archivado.');
     }
   } else if (action === 'export-purchases') exportPurchases();
   else if (action === 'export-inventory') exportInventory();
@@ -1028,7 +1054,7 @@ function handleAction(action, target) {
   else if (action === 'download-backup') backupWorkspace();
   else if (action === 'forgot-password') openModal('password-reset');
   else if (action === 'sign-out') {
-    store.signOut().then(() => { closeModal(); showToast('Sesión cerrada. Los datos locales se conservan.'); }).catch(error => showToast(error.message, 'info'));
+    store.signOut().then(() => { closeModal(); showToast('Sesión cerrada. Tus datos sincronizados siguen en Firebase.'); }).catch(error => showToast(error.message, 'info'));
   }
 }
 function confirmPurchase() {
@@ -1036,49 +1062,23 @@ function confirmPurchase() {
   if (!purchaseDraft.length) { showToast('Añade al menos un producto a la compra.', 'info'); return; }
   const draftSnapshot = store.getSharedDraft();
   const draftItems = purchaseDraft.map(item => ({ ...item }));
-  const storeId = document.querySelector('[name="storeId"]')?.value || selectedPurchaseStoreId;
-  const selectedStore = workspace.stores.find(row => row.id === storeId);
+  const storeId = document.querySelector('[name="storeId"]')?.value ?? selectedPurchaseStoreId;
   const date = document.querySelector('#purchase-date')?.value || selectedPurchaseDate || today();
-  const paid = Boolean(document.querySelector('#purchase-paid')?.checked);
-  const addInventory = Boolean(document.querySelector('#purchase-to-inventory')?.checked);
-  const items = purchaseDraft.map(item => ({
-    id: createId('pit'), name: item.name, quantity: Number(item.quantity), unit: item.unit,
-    unitPrice: Number(item.unitPrice), discount: Number(item.discount) || 0,
-    taxRate: validTaxRate(item.taxRate) ? Number(item.taxRate) : taxForDraftName(item.name),
-    taxIncluded: item.taxIncluded === true
-  }));
-  const { subtotal, itbms, total } = computePurchaseBreakdown(items);
-  const purchase = {
-    id: createId('buy'), date, storeId, storeName: selectedStore?.name || 'Compra sin establecimiento',
-    items, subtotal, itbms, total, paid, inventoryLinked: addInventory, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
-  };
-  workspace.purchases.unshift(purchase);
-  if (addInventory) {
-    items.forEach(item => {
-      const product = findOrCreateProduct(item.name, item.unit);
-      let row = workspace.inventory.find(entry => normalizeText(entry.name) === normalizeText(item.name));
-      if (!row) {
-        row = { id: createId('inv'), productId: product.id, name: item.name, category: product.category || '', quantity: 0, unit: item.unit, minimum: 1, location: '', expiryDate: '', createdAt: new Date().toISOString() };
-        workspace.inventory.unshift(row);
-      }
-      item.inventoryId = row.id;
-      row.quantity = Math.round((Number(row.quantity || 0) + item.quantity) * 100) / 100;
-      row.updatedAt = new Date().toISOString();
-      workspace.movements.unshift({ id: createId('mov'), inventoryId: row.id, productName: row.name, type: 'entrada', quantity: item.quantity, reason: 'Compra ' + purchase.id, createdAt: new Date().toISOString() });
-    });
-  }
-  logActivity('Comprar', 'Compra confirmada', purchase.storeName + ' · ' + money(total));
+  const flagKey = purchaseDraftFlagKey();
+  const flags = readPurchaseDraftFlags();
+  const paid = document.getElementById('purchase-paid')?.checked ?? flags.paid;
+  const addInventory = document.getElementById('purchase-to-inventory')?.checked ?? flags.addInventory;
   purchaseSaving = true;
   render();
-  store.confirmSharedPurchase(workspace, draftSnapshot.id, draftItems).then(merged => {
+  store.confirmSharedPurchase({ storeId, date, paid, addInventory }, draftSnapshot.id, draftItems).then(merged => {
     workspace = normalizeWorkspace(merged);
+    forgetDraftFlags(draftFlagStorage(), flagKey, draftFlagMemory);
     purchaseSaving = false;
     selectedPurchaseStoreId = '';
     selectedPurchaseDate = '';
     render();
     showToast('Compra guardada correctamente en Firebase.');
   }).catch(error => {
-    // La transacción falló: nunca vaciar el borrador ni inventar una compra guardada.
     workspace = normalizeWorkspace(store.getState());
     purchaseSaving = false;
     render();
@@ -1199,19 +1199,17 @@ function handleSubmit(event) {
     logActivity('Establecimientos', 'Establecimiento creado', data.name);
     closeModal(); persist('Establecimiento guardado.');
   } else if (action === 'create-inventory') {
-    const product = findOrCreateProduct(data.name, data.unit, data.category || '');
-    let row = workspace.inventory.find(item => normalizeText(item.name) === normalizeText(data.name));
-    if (row) {
-      row.quantity = Math.round((Number(row.quantity) + Number(data.quantity)) * 100) / 100;
-      row.minimum = Number(data.minimum) || row.minimum || 0;
-      row.updatedAt = new Date().toISOString();
-    } else {
-      row = { id: createId('inv'), productId: product.id, name: data.name.trim(), category: data.category || '', quantity: Number(data.quantity) || 0, unit: data.unit || 'unidad', minimum: Number(data.minimum) || 0, location: data.location || '', expiryDate: data.expiryDate || '', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-      workspace.inventory.unshift(row);
-    }
-    if (Number(data.quantity) > 0) workspace.movements.unshift({ id: createId('mov'), inventoryId: row.id, productName: row.name, type: 'entrada', quantity: Number(data.quantity), reason: 'Existencia inicial', createdAt: new Date().toISOString() });
-    logActivity('Inventario', 'Producto registrado', row.name + ' · ' + row.quantity + ' ' + row.unit);
-    closeModal(); persist('Producto añadido al inventario.');
+    try {
+      const next = normalizeWorkspace(structuredClone(workspace));
+      const at = new Date().toISOString();
+      const product = findOrCreateProduct(data.name, data.unit, data.category || '', next);
+      const row = addStock(next, product, { ...data, name: data.name.trim(), location: data.location || '', expiryDate: data.expiryDate || '' }, at);
+      if (data.minimum !== '' && data.minimum != null) row.minimum = Number(data.minimum);
+      if (Number(data.quantity) > 0) next.movements.unshift({ id: createId('mov'), inventoryId: row.id, productName: row.name, type: 'entrada', quantity: Number(data.quantity), reason: 'Existencia inicial', createdAt: at });
+      workspace = next;
+      logActivity('Inventario', 'Producto registrado', row.name + ' · ' + row.quantity + ' ' + row.unit);
+      closeModal(); persist('Producto añadido al inventario.');
+    } catch (error) { showToast(error.message, 'info'); }
   } else if (action === 'inventory-adjust') {
     const row = workspace.inventory.find(item => item.id === data.id);
     const quantity = Number(data.quantity);
@@ -1272,7 +1270,16 @@ const store = createWorkspaceStore({
     renderUnlessDraftEditing();
   },
   onDraftError: message => showToast(message, 'info'),
-  onStatus: () => renderUnlessDraftEditing()
+  onStatus: () => {
+    const current = document.querySelector('.topbar .sync-status');
+    if (current) {
+      const value = store.getStatus();
+      const synced = value === 'Sincronizado con Firebase' || value === 'Sincronizado';
+      current.classList.toggle('is-online', synced);
+      current.classList.toggle('is-pending', !synced);
+      current.replaceChildren(document.createElement('i'), document.createTextNode(value));
+    }
+  }
 });
 
 let listSwipeStart = null;
@@ -1342,11 +1349,24 @@ root.addEventListener('click', event => {
   }
   const target = event.target.closest('[data-action]');
   if (!target) return;
+  if (target.dataset.action === 'filter-inventory') {
+    inventoryFilter = target.dataset.filter;
+    render();
+    return;
+  }
   if (target.dataset.action === 'close-modal' && target.classList.contains('modal-backdrop') && event.target.closest('[data-modal-card]')) return;
   handleAction(target.dataset.action, target);
 });
 root.addEventListener('submit', handleSubmit);
 root.addEventListener('input', event => {
+  if (event.target.matches('input[name="name"]')) {
+    const preview = event.target.closest('form')?.querySelector('[data-photo-preview]');
+    if (preview) {
+      const name = event.target.value.trim();
+      preview.hidden = !name;
+      preview.innerHTML = name ? productThumb(name) + '<small>' + (productImageFor(name) ? 'Imagen automática de referencia' : 'Sin imagen disponible: se usará un icono') + '</small>' : '';
+    }
+  }
   if (event.target.closest('form[data-form="edit-saved-purchase"]')) {
     updateSavedPurchaseEditTotals(event.target.closest('form'));
     return;
@@ -1375,6 +1395,8 @@ root.addEventListener('input', event => {
       if (lineTotal) lineTotal.textContent = money(purchaseLineBreakdown(item).total);
       const total = document.getElementById('purchase-draft-total');
       if (total) total.textContent = money(computePurchaseTotal(purchaseDraft));
+      const mobileTotal = document.getElementById('purchase-mobile-total');
+      if (mobileTotal) mobileTotal.textContent = money(computePurchaseTotal(purchaseDraft));
       const breakdown = document.getElementById('purchase-draft-breakdown');
       if (breakdown) breakdown.innerHTML = purchaseTaxSummary(purchaseDraft);
     }
@@ -1392,6 +1414,13 @@ root.addEventListener('input', event => {
   }
 });
 root.addEventListener('change', event => {
+  if (event.target.id === 'purchase-paid' || event.target.id === 'purchase-to-inventory') {
+    const field = event.target.id === 'purchase-paid' ? 'paid' : 'addInventory';
+    writeDraftFlags(draftFlagStorage(), purchaseDraftFlagKey(), { ...readPurchaseDraftFlags(), [field]: event.target.checked }, draftFlagMemory);
+    return;
+  }
+  if (event.target.id === 'activity-module') { activityModule = event.target.value; render(); return; }
+  if (event.target.id === 'activity-date') { activityDate = event.target.value; render(); return; }
   if (event.target.matches('[name="storeId"]')) {
     selectedPurchaseStoreId = event.target.value;
     return;

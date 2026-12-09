@@ -1,3 +1,4 @@
+import { findCompatibleInventoryRow, normalizeStockUnit, matchesStockProduct } from './purchase-integrity.js';
 import { createId, normalizeWorkspace, computePurchaseTotal } from './model.js';
 import { computePurchaseBreakdown, validTaxRate } from './itbms.js';
 
@@ -61,19 +62,32 @@ function adjustLinkedInventory(workspace, purchase, nextItems, actor, now, isDel
     const sign = move.type === 'salida' ? -1 : 1;
     contributions.set(key, round2((contributions.get(key) || 0) + quantity * sign));
   }
+  if (!isDelete && nextItems.length === purchase.items.length && nextItems.every(item => {
+    const previous = purchase.items.find(row => row.id === item.id);
+    return previous && normalizeName(previous.name) === normalizeName(item.name) &&
+      normalizeStockUnit(previous.unit) === normalizeStockUnit(item.unit) && Number(previous.quantity) === item.quantity;
+  })) return { items: nextItems, adjusted: 0, linked: true };
+  for (const prior of purchase.items) {
+    const compatible = row => normalizeName(row.name) === normalizeName(prior.name) &&
+      normalizeStockUnit(row.unit) === normalizeStockUnit(prior.unit);
+    const target = prior.inventoryId && workspace.inventory.find(row => row.id === prior.inventoryId);
+    const legacy = !prior.inventoryId && workspace.movements.filter(row => row.reason === initialReason &&
+      row.type === 'entrada' && normalizeName(row.productName) === normalizeName(prior.name))
+      .map(move => workspace.inventory.find(row => row.id === move.inventoryId)).filter(Boolean);
+    if ((target && !compatible(target)) || (legacy?.length && !legacy.some(compatible))) {
+      throw new Error('Esta compra tiene un vínculo anterior con una unidad de inventario distinta. No se cambió ninguna existencia.');
+    }
+  }
   const desired = new Map();
   const linkedItems = nextItems.map(item => {
-    let stock = workspace.inventory.find(row => row.id === item.inventoryId);
-    if (!stock || normalizeName(stock.name) !== normalizeName(item.name)) {
-      stock = workspace.inventory.find(row => normalizeName(row.name) === normalizeName(item.name) && String(row.unit || 'unidad') === item.unit);
-    }
-    if (!stock) {
-      // Las compras guardadas antes de la migración no tenían inventoryId en
-      // sus líneas. Recuperar el vínculo del movimiento histórico, no duplicarlo.
-      const originalMovement = workspace.movements.find(row =>
-        row.reason === 'Compra ' + purchase.id && normalizeName(row.productName) === normalizeName(item.name));
-      stock = originalMovement && workspace.inventory.find(row => row.id === originalMovement.inventoryId);
-    }
+    const matchingProduct = workspace.products.find(row => normalizeName(row.name) === normalizeName(item.name));
+    const target = { productId: matchingProduct?.id, name: item.name, unit: item.unit };
+    const compatible = row => matchesStockProduct(row, target) && normalizeStockUnit(row.unit) === normalizeStockUnit(item.unit);
+    const linked = workspace.inventory.find(row => row.id === item.inventoryId);
+    const ids = new Set(workspace.movements.filter(row => row.reason === initialReason && row.type === 'entrada' &&
+      normalizeName(row.productName) === normalizeName(item.name)).map(row => row.inventoryId));
+    const legacy = !item.inventoryId && ids.size === 1 && workspace.inventory.find(row => ids.has(row.id) && compatible(row));
+    let stock = linked && compatible(linked) ? linked : legacy || findCompatibleInventoryRow(workspace.inventory, { ...target, expiryDate: '' });
     if (!stock) {
       let product = workspace.products.find(row => normalizeName(row.name) === normalizeName(item.name));
       if (!product) {
@@ -118,7 +132,7 @@ function adjustLinkedInventory(workspace, purchase, nextItems, actor, now, isDel
  * movimientos compensatorios y auditoría.
  */
 export function applySavedPurchaseChange(originalWorkspace, request, actor, at = new Date().toISOString()) {
-  const workspace = normalizeWorkspace(originalWorkspace);
+  const workspace = normalizeWorkspace(structuredClone(originalWorkspace));
   const purchase = workspace.purchases.find(row => row.id === request?.id);
   if (!purchase) throw new Error('La compra ya no existe o fue eliminada desde otro dispositivo.');
   const revision = String(purchase.updatedAt || purchase.createdAt || '');
@@ -141,7 +155,7 @@ export function applySavedPurchaseChange(originalWorkspace, request, actor, at =
     const date = String(edits.date || '');
     if (!validDate(date)) throw new Error('Selecciona una fecha válida para la compra.');
     const storeId = String(edits.storeId || '');
-    const selectedStore = workspace.stores.find(row => row.id === storeId);
+    const selectedStore = workspace.stores.find(row => row.id === storeId && (row.active !== false || storeId === purchase.storeId));
     if (storeId && !selectedStore && storeId !== purchase.storeId) {
       throw new Error('El establecimiento ya no existe; selecciona uno válido.');
     }
