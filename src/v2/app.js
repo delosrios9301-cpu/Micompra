@@ -6,6 +6,7 @@ import { syncWarning, readAndroidUpdate } from './user-notices.js';
 import { productVisualFor, visualReference, visualChoices, imageLibrary, imageLibrarySections } from './product-images.js';
 import { photoPreferences } from './photo-preferences.js';
 import { createCatalogAssistant } from './catalog-assistant.js';
+import { createOnlinePhotos, photoLicense } from './online-product-images.js';
 import { comparePaidPrices } from './price-comparison.js';
 import { createWorkspaceStore } from './store.js';
 import { validateWorkspaceBackup, backupSummary } from './backup.js';
@@ -19,6 +20,7 @@ import {
 const root = document.querySelector('#app');
 const photoPicks = photoPreferences(draftFlagStorage());
 const catalogAssistant = createCatalogAssistant();
+const onlineProductPhotos = createOnlinePhotos({storage:draftFlagStorage()});
 function photoUser() { return store.getUser()?.uid || (!store.isConfigured ? 'local' : ''); }
 const androidApk = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 let apkUpdate = { state: 'idle' };
@@ -139,12 +141,37 @@ function productCategoryForVisual(name, category = '') {
   const normalized = normalizeText(name);
   return workspace.products.find(row => normalizeText(row.name) === normalized)?.category || '';
 }
+function localProductVisual(name, category) {
+  return catalogAssistant.analyze(name,productCategoryForVisual(name,category)).visual;
+}
 function currentProductVisual(name, category) {
-  return visualReference(photoPicks.get(photoUser(),name)) ?? catalogAssistant.analyze(name,productCategoryForVisual(name,category)).visual;
+  const local=localProductVisual(name,category);
+  return visualReference(photoPicks.get(photoUser(),name)) ?? onlineProductPhotos.get(photoUser(),name) ?? local;
 }
 function productThumb(name, category = '', className = '') {
   const visual = currentProductVisual(name, category);
-  return '<span class="product-thumb ' + className + '" data-photo-kind="' + visual.kind + '" aria-hidden="true"><img src="' + safe(visual.src) + '" alt="" width="44" height="44" loading="lazy" decoding="async"></span>';
+  const online=visual.kind==='online';
+  return '<span class="product-thumb ' + className + '" data-photo-kind="' + visual.kind + '" aria-hidden="true"' +
+    (online ? ' title="Foto de referencia: Open Food Facts · CC BY-SA"' : '') + '><img src="' + safe(visual.src) + '" alt="" width="44" height="44" loading="lazy" decoding="async"' +
+    (online?' referrerpolicy="no-referrer" data-photo-fallback="' + safe(localProductVisual(name,category).src) + '"':'') + '></span>';
+}
+let photoNotice='';
+function onlinePhotoPanel() {
+  const allow=onlineProductPhotos.isEnabled(photoUser());
+  return '<aside class="surface-panel mc-online-info"><div><strong>Imágenes de Internet</strong><p>Al guardar un alimento, Mi Compra puede buscar su foto. Envía solo el nombre a <a href="https://world.openfoodfacts.org/" target="_blank" rel="noopener noreferrer">Open Food Facts</a>, no tus listas, precios ni recibos. Las fotos se muestran como referencia (<a href="' + photoLicense + '" target="_blank" rel="noopener noreferrer">CC BY-SA</a>).</p></div><button class="btn btn-secondary btn-small" data-action="toggle-online-photos" aria-pressed="' + allow + '">' + (allow?'Desactivar búsqueda':'Activar búsqueda') + '</button></aside>';
+}
+async function findPhotoInBackground(name,category='',announce=false) {
+  const user=photoUser();
+  if(!user || !onlineProductPhotos.isEnabled(user)) return;
+  const local=localProductVisual(name,category);
+  if(['care','pets','cleaning'].includes(local.category) || (local.category==='produce' && ['apple','mandarin','onion','plantain','cucumber','bell-pepper','carrot','raw-potato','naranja','banano','tomate','lechuga'].includes(local.key))) return;
+  const originalModal=modalName;
+  const status=await onlineProductPhotos.search(user,name,()=>photoUser()===user,()=>Boolean(photoPicks.get(user,name)));
+  if(photoUser()!==user || !onlineProductPhotos.isEnabled(user)) return;
+  if(announce && originalModal==='product-picture' && modalName==='product-picture' && modalData.name===name) {
+    photoNotice=({found:'Foto encontrada en Open Food Facts.',busy:'Espera unos segundos antes de volver a buscar.',unavailable:'No se pudo consultar Internet. Se conserva la imagen local.',skipped:'Se conserva tu elección o la imagen local. Usa un nombre más específico si quieres buscar en línea.'})[status] ?? 'No hubo una coincidencia clara. Se conserva la imagen local.';
+    render();
+  } else if(status==='found' && !modalName) renderUnlessDraftEditing();
 }
 const aisles = [
   { id: 'produce', title: 'Frutas y verduras', image: 'Lechuga' },
@@ -398,7 +425,7 @@ function renderMore() {
 }
 function renderImageLibrary() {
   const images=imageLibrary(searchValue,galleryCategory);
-  return sectionHeading('REFERENCIAS DE ESTANTERÍA', 'Imágenes de productos', 'Son las imágenes que usa Mi Compra para reconocer productos. Son de referencia, no de una marca específica.', null, '') +
+  return sectionHeading('REFERENCIAS DE ESTANTERÍA', 'Imágenes de productos', 'Son las imágenes que usa Mi Compra para reconocer productos. Son de referencia, no de una marca específica.', null, '') + onlinePhotoPanel() +
     '<section class="surface-panel inventory-panel mc-image-library"><div class="panel-heading"><div><span class="eyebrow">BIBLIOTECA AUTOMÁTICA</span><h3>' + images.length + ' imágenes</h3></div><button class="btn btn-secondary btn-small" data-action="navigate" data-view="catalogo">Ir al catálogo</button></div><div class="mc-image-filters"><label class="search-field mc-search">' + icon('search',18) + '<input type="search" id="gallery-search" placeholder="Ej. salmón o papel" aria-label="Buscar imágenes de productos" value="' + safe(searchValue) + '"></label><label class="field"><span>Tipo de producto</span><select id="gallery-category"><option value="">Todos los tipos</option>' +
     imageLibrarySections().map(([key,label])=>'<option value="' + safe(key) + '"' + (key===galleryCategory?' selected':'') + '>' + safe(label) + '</option>').join('') + '</select></label></div>' +
     (images.length ? '<div class="mc-image-gallery">' + images.map(row=>'<article><img src="' + safe(row.src) + '" alt="" width="64" height="64" loading="lazy" decoding="async"><strong>' + safe(row.label.charAt(0).toUpperCase() + row.label.slice(1)) + '</strong><small>' + safe(row.section) + '</small></article>').join('') + '</div>' : '<p class="panel-empty">No hay una referencia con esa búsqueda. Prueba con otro nombre o tipo.</p>') + '</section>';
@@ -518,7 +545,7 @@ function renderSettings() {
     group('Respaldo y recuperación','Descarga o restaura una copia','download', '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">TUS DATOS</span><h3>Tus datos</h3></div></div><p class="settings-description">El respaldo guarda los datos de la app. Descarga las facturas adjuntas por separado desde Historial. La recuperación conserva tus registros y no sustituye una compra activa.</p><div class="settings-actions"><button class="btn btn-secondary" data-action="download-backup">Descargar copia</button>' + (isOwner ? '<label class="btn btn-secondary file-button">Restaurar copia<input id="restore-file" type="file" accept="application/json,.json" hidden></label>' : '') + '</div></section>') +
     (isOwner ? group('Opciones avanzadas','Migración y restablecimiento','filter', '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">MIGRACIÓN SEGURA</span><h3>Copiar datos a la nueva estructura</h3></div><span class="status-chip chip-open">Sin borrar originales</span></div><p class="settings-description">Copia productos, establecimientos, listas y artículos, compras, inventario, movimientos, gastos, presupuestos, actividad, perfil y registros de eliminación. Después comprueba cada registro. Esta etapa no cambia la lectura ni la escritura de la aplicación.</p><div class="settings-actions"><button class="btn btn-primary" data-action="run-workspace-migration">Iniciar copia y verificación</button></div><p class="settings-description">Puedes volver a ejecutarla: utiliza identificadores estables y actualiza la copia sin crear duplicados. El documento original se conserva.</p></section>' +
     '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">RESTABLECIMIENTO</span><h3>Restablecer aplicación</h3></div><span class="status-chip chip-open">Acción irreversible</span></div><p class="settings-description">Borra todos los datos de Mi Compra: listas, catálogo, establecimientos, compras, inventario, movimientos, gastos, presupuestos e historial. El borrado también se sincroniza con la nube y los demás dispositivos.</p><div class="settings-actions"><button class="btn btn-danger" data-action="open-reset">Restablecer y borrar todos los datos</button></div><p class="settings-description">Tu cuenta y contraseña seguirán activas. Se eliminará únicamente la información guardada dentro de la aplicación.</p></section>', 'mc-advanced') : '') +
-    '<p class="mc-version">Mi Compra · Estantería</p></div>';
+    onlinePhotoPanel() + '<p class="mc-version">Mi Compra · Estantería</p></div>';
 }
 function viewContent() {
   switch (currentView) {
@@ -545,9 +572,11 @@ function modalHtml() {
     const {name,category} = modalData;
     const automatic = productVisualFor(name,category);
     const selected = photoPicks.get(photoUser(),name);
+    const online = onlineProductPhotos.get(photoUser(),name);
     const choices = visualChoices(name,category);
     return '<div class="modal-backdrop" data-action="close-modal"><section class="modal-card mc-photo-picker" role="dialog" aria-modal="true" aria-label="Imagen del producto" data-modal-card><div class="modal-heading"><div><span class="eyebrow">IMAGEN DEL PRODUCTO</span><h2>' + safe(name) + '</h2></div>' + close + '</div>' +
       '<p class="modal-description">La app elige por ti. Si prefieres otra imagen, elige una referencia. Se recordará en este navegador, sin cambiar el producto ni el precio.</p><div class="mc-photo-current"><img src="' + safe(automatic.src) + '" alt="" width="44" height="44"><div><strong>Automática</strong><small>' + (automatic.kind==='generic' ? 'Sin coincidencia clara' : 'Sugerida por nombre y presentación') + '</small></div><button type="button" class="btn btn-secondary btn-small" data-action="save-product-picture" data-key="">Usar automática</button></div>' +
+      (onlineProductPhotos.isEnabled(photoUser()) ? '<div class="mc-online-result">' + (online ? '<img src="' + safe(online.src) + '" alt="" width="45" height="45" referrerpolicy="no-referrer" data-photo-fallback="' + safe(automatic.src) + '"><div><strong>' + safe(online.title) + '</strong><small>Foto: ' + safe(online.creator) + ' · <a href="' + safe(online.source) + '" target="_blank" rel="noopener noreferrer">Open Food Facts</a> · <a href="' + photoLicense + '" target="_blank" rel="noopener noreferrer">CC BY-SA</a></small></div><button type="button" class="btn btn-secondary btn-small" data-action="forget-online-picture">Quitar foto</button>' : '<button type="button" class="btn btn-secondary btn-small" data-action="search-online-picture">Buscar en Internet</button>') + '</div><p class="mc-photo-status" role="status">' + safe(photoNotice) + '</p>' : '') +
       '<label class="search-field mc-search">' + icon('search', 18) + '<input id="image-reference-search" type="search" placeholder="Buscar otra imagen" aria-label="Buscar otra imagen"></label><p class="mc-photo-none" hidden>No se encontró otra imagen. Puedes seguir usando la automática.</p><div class="mc-photo-grid">' + choices.map(row =>
       '<button type="button" class="mc-photo-option" data-action="save-product-picture" data-key="' + safe(row.key) + '" data-image-search="' + safe(normalizeText(row.label + ' ' + row.terms)) + '" aria-pressed="' + (row.key===selected) + '"><img src="' + safe(row.src) + '" alt="" width="48" height="48" loading="lazy"><span>' + safe(row.label) + '</span></button>').join('') + '</div></section></div>';
   }
@@ -1133,9 +1162,31 @@ function handleAction(action, target) {
       logActivity('Finanzas', 'Gasto eliminado', row.title + ' · ' + money(row.amount));
       persist('Gasto eliminado.');
     }
+  } else if (action === 'toggle-online-photos') {
+    const user=photoUser();
+    if(!user)return;
+    onlineProductPhotos.setEnabled(user,!onlineProductPhotos.isEnabled(user));
+    render();
+    showToast(onlineProductPhotos.isEnabled(user)?'Búsqueda de imágenes activada en este navegador.':'Búsqueda desactivada; se usarán las referencias locales.');
+  } else if (action === 'search-online-picture') {
+    if(modalName!=='product-picture')return;
+    photoNotice='Buscando...'; target.disabled=true;
+    const statusNode=target.closest('.mc-photo-picker')?.querySelector('.mc-photo-status');
+    if(statusNode)statusNode.textContent=photoNotice;
+    const {name,category}=modalData;
+    void findPhotoInBackground(name,category,true).finally(()=>{
+      if(target.isConnected&&target.disabled){
+        target.disabled=false;
+        if(photoNotice==='Buscando...'&&statusNode) statusNode.textContent='Se conserva la referencia local.';
+      }
+    });
+  } else if (action === 'forget-online-picture') {
+    if(modalName!=='product-picture')return;
+    onlineProductPhotos.forget(photoUser(),modalData.name);photoNotice='Se restauró la referencia local.';render();
   } else if (action === 'choose-product-picture') {
     const rows = target.dataset.source === 'bag' ? purchaseDraft : workspace.products;
     const row = rows.find(item => item.id === target.dataset.id);
+    photoNotice='';
     if (row?.name) openModal('product-picture',{name:row.name,category:productCategoryForVisual(row.name,row.category)});
   } else if (action === 'save-product-picture') {
     if (modalName !== 'product-picture') return;
@@ -1307,6 +1358,7 @@ function handleSubmit(event) {
     list.updatedAt = new Date().toISOString();
     logActivity('Planificar', 'Producto añadido', data.name + ' · ' + list.name);
     persist('Producto añadido a la lista.');
+    void findPhotoInBackground(data.name);
   } else if (action === 'create-product') {
     const exists = workspace.products.find(row => normalizeText(row.name) === normalizeText(data.name));
     if (exists) { showToast('Ese producto ya existe en el catálogo.', 'info'); return; }
@@ -1315,6 +1367,7 @@ function handleSubmit(event) {
     workspace.products.unshift({ id: createId('prd'), name: data.name.trim(), category: data.category || '', unit: data.unit || 'unidad', taxRate: chosenTax, active: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
     logActivity('Catálogo', 'Producto creado', data.name);
     closeModal(); persist('Producto añadido al catálogo.');
+    void findPhotoInBackground(data.name,data.category);
   } else if (action === 'update-product-tax') {
     const product = workspace.products.find(row => row.id === data.id);
     if (!product || !validTaxRate(data.taxRate)) { showToast('Producto o tasa de ITBMS inválidos.', 'info'); return; }
@@ -1338,6 +1391,7 @@ function handleSubmit(event) {
       workspace = next;
       logActivity('Inventario', 'Producto registrado', row.name + ' · ' + row.quantity + ' ' + row.unit);
       closeModal(); persist('Producto añadido al inventario.');
+      void findPhotoInBackground(data.name,data.category);
     } catch (error) { showToast(error.message, 'info'); }
   } else if (action === 'inventory-adjust') {
     const row = workspace.inventory.find(item => item.id === data.id);
@@ -1383,6 +1437,7 @@ function handleSubmit(event) {
       render();
     } catch (error) { showToast(error.message, 'info'); return; }
     showToast('Producto añadido a la compra.');
+    void findPhotoInBackground(data.name);
   } else if (action === 'currency') {
     workspace.profile.currency = data.currency;
     logActivity('Configuración', 'Moneda actualizada', 'Moneda: ' + data.currency);
@@ -1494,6 +1549,15 @@ root.addEventListener('click', event => {
     if (details.open) expandedBag.delete(key); else expandedBag.add(key);
   }
 });
+root.addEventListener('error', event=>{
+  const img=event.target;
+  if(!img?.matches?.('img[data-photo-fallback]'))return;
+  const fallback=img.dataset.photoFallback;
+  delete img.dataset.photoFallback;
+  img.src=fallback;
+  const thumb=img.closest('.product-thumb');
+  if(thumb){thumb.dataset.photoKind='approximate';thumb.removeAttribute('title');}
+},true);
 root.addEventListener('submit', handleSubmit);
 root.addEventListener('input', event => {
   if (event.target.id === 'image-reference-search') {
@@ -1516,7 +1580,7 @@ root.addEventListener('input', event => {
       preview.hidden = !name;
       const imageKind = name ? currentProductVisual(name, category).kind : '';
       const predicted = name && catalogAssistant.analyze(name,category);
-      preview.innerHTML = name ? productThumb(name, category) + '<small>' + ({ photo: 'Imagen automática de referencia', approximate: 'Imagen de referencia · producto similar', generic: 'Imagen genérica · producto sin identificar', chosen: 'Tu imagen guardada' }[imageKind]) + (!category && predicted.aisle!=='other' ? ' · ' + safe(predicted.label) : '') + '</small>' : '';
+      preview.innerHTML = name ? productThumb(name, category) + '<small>' + ({ photo: 'Imagen automática de referencia', approximate: 'Imagen de referencia · producto similar', generic: 'Imagen genérica · producto sin identificar', chosen: 'Tu imagen guardada', online: 'Foto de Open Food Facts · referencia' }[imageKind]) + (!category && predicted.aisle!=='other' ? ' · ' + safe(predicted.label) : '') + '</small>' : '';
     }
   }
   if (event.target.closest('form[data-form="edit-saved-purchase"]')) {
