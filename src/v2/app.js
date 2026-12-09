@@ -3,7 +3,8 @@ import './styles.css';
 import './estanteria.css';
 import { Capacitor } from '@capacitor/core';
 import { syncWarning, readAndroidUpdate } from './user-notices.js';
-import { productVisualFor } from './product-images.js';
+import { productVisualFor, visualReference, visualChoices } from './product-images.js';
+import { photoPreferences } from './photo-preferences.js';
 import { comparePaidPrices } from './price-comparison.js';
 import { createWorkspaceStore } from './store.js';
 import { validateWorkspaceBackup, backupSummary } from './backup.js';
@@ -15,6 +16,8 @@ import {
 } from './model.js';
 
 const root = document.querySelector('#app');
+const photoPicks = photoPreferences(draftFlagStorage());
+function photoUser() { return store.getUser()?.uid || (!store.isConfigured ? 'local' : ''); }
 const androidApk = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 let apkUpdate = { state: 'idle' };
 let apkCheckActive = false;
@@ -89,6 +92,7 @@ let planningFilter = 'all';
 let inventoryFilter = 'all';
 let activityModule = '';
 let activityDate = '';
+const openSettings = new Set();
 let accessUsers = [];
 let accessUsersLoading = false;
 let clientDevices = [];
@@ -117,6 +121,7 @@ const icons = {
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/>',
   upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 20h16"/>',
   filter: '<path d="M4 6h16M7 12h10m-7 6h4"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 5-5 4 4 4-5 5 6"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>'
 };
 
@@ -131,8 +136,11 @@ function productCategoryForVisual(name, category = '') {
   const normalized = normalizeText(name);
   return workspace.products.find(row => normalizeText(row.name) === normalized)?.category || '';
 }
+function currentProductVisual(name, category) {
+  return visualReference(photoPicks.get(photoUser(),name)) ?? productVisualFor(name,productCategoryForVisual(name,category));
+}
 function productThumb(name, category = '', className = '') {
-  const visual = productVisualFor(name, productCategoryForVisual(name, category));
+  const visual = currentProductVisual(name, category);
   return '<span class="product-thumb ' + className + '" data-photo-kind="' + visual.kind + '" aria-hidden="true"><img src="' + safe(visual.src) + '" alt="" width="44" height="44" loading="lazy" decoding="async"></span>';
 }
 const aisles = [
@@ -211,7 +219,7 @@ function mobileNav() {
     ['inicio', 'Explorar', 'grid'],
     ['inventario', 'En casa', 'home'],
     ['comprar', 'Bolsa', 'cart'],
-    ['actividad', 'Historial', 'clock']
+    ['historial', 'Historial', 'clock']
   ];
   return '<nav class="mobile-nav b-bottom" aria-label="Navegación principal">' + items.map(([id, label, glyph]) =>
     '<button class="nav-link ' + (currentView === id || (id === 'inicio' && currentView === 'catalogo') ? 'active' : '') + '" data-action="navigate" data-view="' + id + '" aria-current="' + (currentView === id ? 'page' : 'false') + '">' +
@@ -281,7 +289,7 @@ function renderShopping() {
     productThumb(item.name, item.category) + '<strong class="b-bag-name">' + safe(item.name) + '</strong><small>' + safe(item.unit) + '</small><strong class="draft-line-total" data-line-total="' + index + '">' + money(purchaseLineBreakdown(item).total) + '</strong><details class="b-bag-edit" data-edit-key="' + safe(item.id) + '" ' + (expandedBag.has(item.id) ? 'open' : '') + '><summary>Editar</summary><div class="draft-product-copy">' +
     '<div class="draft-quantity-control"><span>Cantidad</span><button type="button" class="draft-qty-button" data-action="draft-qty-minus" data-index="' + index + '" aria-label="Restar una unidad">−</button><input type="number" min="0.01" step="0.01" inputmode="decimal" aria-label="Cantidad de ' + safe(item.name) + '" data-draft-qty="' + index + '" value="' + item.quantity + '"><button type="button" class="draft-qty-button" data-action="draft-qty-plus" data-index="' + index + '" aria-label="Sumar una unidad">+</button></div>' +
     '<label class="draft-price-field"><span>Precio unitario</span><input type="number" min="0" step="0.01" inputmode="decimal" aria-label="Precio unitario de ' + safe(item.name) + '" data-draft-price="' + index + '" value="' + (Number(item.unitPrice) > 0 ? Number(item.unitPrice) : '') + '"></label><label class="draft-tax-field"><span>ITBMS</span><select data-draft-tax="' + index + '" aria-label="ITBMS de ' + safe(item.name) + '">' + itbmsOptions(item.taxRate ?? 0) + '</select></label>' +
-    '<label class="draft-tax-included"><input type="checkbox" data-draft-tax-included="' + index + '" ' + (item.taxIncluded ? 'checked' : '') + '>Precio incluye ITBMS</label></div></details>' +
+    '<label class="draft-tax-included"><input type="checkbox" data-draft-tax-included="' + index + '" ' + (item.taxIncluded ? 'checked' : '') + '>Precio incluye ITBMS</label><button class="btn btn-secondary btn-small" type="button" data-action="choose-product-picture" data-source="bag" data-id="' + safe(item.id) + '">Cambiar imagen</button></div></details>' +
     '<button class="icon-button danger-ghost b-bag-remove" data-action="remove-draft-line" data-index="' + index + '" aria-label="Quitar ' + safe(item.name) + '">' + icon('close', 15) + '</button></article>').join('');
   const draftTotal = computePurchaseTotal(purchaseDraft);
   return sectionHeading('DE TU ESTANTERÍA A LA BOLSA', 'Tu bolsa', purchaseDraft.length + ' productos · Introduce los importes de tu recibo.', null, '') +
@@ -292,7 +300,7 @@ function renderShopping() {
     '</section></details>' +
     '<div class="purchase-summary"><div id="purchase-draft-breakdown">' + purchaseTaxSummary(purchaseDraft) + '</div><div><span>Total de la compra con ITBMS</span><strong id="purchase-draft-total">' + money(draftTotal) + '</strong></div><label class="check-option"><input id="purchase-paid" type="checkbox" ' + (draftFlags.paid ? 'checked' : '') + (!purchaseDraft.length || purchaseSaving ? ' disabled' : '') + '><span>Compra pagada</span></label><label class="check-option"><input id="purchase-to-inventory" type="checkbox" ' + (draftFlags.addInventory ? 'checked' : '') + (!purchaseDraft.length || purchaseSaving ? ' disabled' : '') + '><span>Sumar productos al inventario</span></label><button class="btn btn-primary btn-wide" data-action="confirm-purchase" ' + (!purchaseDraft.length || purchaseSaving ? 'disabled' : '') + '>' + (purchaseSaving ? 'Guardando compra…' : 'Confirmar y guardar compra') + ' ' + icon('arrow', 16) + '</button></div>' +
     (purchaseDraft.length ? '<div class="purchase-mobile-summary"><div><small>Total con ITBMS</small><strong class="purchase-mobile-total" id="purchase-mobile-total">' + money(draftTotal) + '</strong></div><button type="button" class="btn btn-primary" data-action="review-purchase">Revisar bolsa</button></div>' : '') +
-    '<button class="btn btn-secondary pill" data-action="navigate" data-view="actividad">Ver historial de compras</button></div>';
+    '<button class="btn btn-secondary pill" data-action="navigate" data-view="historial">Ver historial de compras</button></div>';
 }
 function renderInventory() {
   const alerts = inventoryAlerts(workspace.inventory);
@@ -329,38 +337,55 @@ function renderFinance() {
   const expenses = workspace.expenses.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).map(row =>
     '<div class="expense-row"><span class="expense-symbol">' + icon('wallet', 17) + '</span><div class="entity-copy"><strong>' + safe(row.title) + '</strong><small>' + safe(row.category || 'Otros') + ' · ' + dateLabel(row.date) + (row.paid ? ' · Pagado' : ' · Pendiente') + '</small></div><strong>' + money(row.amount) + '</strong><button class="icon-button danger-ghost" data-action="delete-expense" data-id="' + row.id + '" aria-label="Eliminar gasto">' + icon('close', 15) + '</button></div>'
   ).join('');
-  return sectionHeading('CONTROL ECONÓMICO DEL HOGAR', 'Finanzas', 'Presupuesta, registra y entiende en qué se utiliza tu dinero.', 'new-expense', 'Registrar gasto') +
-    '<div class="finance-summary-grid"><article class="finance-highlight"><span>Gasto total del mes</span><strong>' + money(spend.total) + '</strong><small>' + spend.purchaseCount + ' compras y ' + spend.expenseCount + ' gastos adicionales</small><div class="finance-progress"><i style="width:' + (budget ? Math.min(100, percent) : 0) + '%"></i></div><small>' + (budget ? percent + '% del presupuesto utilizado' : 'Configura tu presupuesto para comenzar') + '</small></article>' +
+  return sectionHeading('PRESUPUESTO DEL HOGAR', 'Finanzas', 'Separa lo que gastas en compras de los demás gastos del hogar.', 'new-expense', 'Registrar gasto') +
+    '<div class="finance-summary-grid"><article class="finance-highlight"><span>Gasto total del mes</span><strong>' + money(spend.total) + '</strong><small>' + safe(monthLabel(month)) + ' · ' + spend.purchaseCount + ' compras</small><div class="finance-progress"><i style="width:' + (budget ? Math.min(100, percent) : 0) + '%"></i></div><small>' + (budget ? percent + '% del presupuesto utilizado' : 'Configura tu presupuesto para comenzar') + '</small></article>' +
     '<article class="finance-number"><span>Presupuesto mensual</span><strong>' + (budget ? money(budget) : 'Sin configurar') + '</strong><small>' + safe(monthLabel(month)) + '</small><button class="text-action" data-action="edit-budget">Editar presupuesto ' + icon('arrow', 14) + '</button></article>' +
     '<article class="finance-number"><span>Disponible</span><strong class="' + (budget && spend.total > budget ? 'negative-value' : '') + '">' + (budget ? money(budget - spend.total) : '—') + '</strong><small>Presupuesto menos gasto registrado</small></article></div>' +
-    '<section class="surface-panel finance-table"><div class="panel-heading"><div><span class="eyebrow">OTROS GASTOS</span><h3>Registros adicionales</h3></div><button class="btn btn-secondary btn-small" data-action="new-expense">' + icon('plus', 15) + 'Añadir gasto</button></div>' +
+    '<div class="mc-money-split"><div>' + icon('cart', 20) + '<span>Compras</span><strong>' + money(spend.purchases) + '</strong></div><div>' + icon('wallet', 20) + '<span>Otros gastos</span><strong>' + money(spend.expenses) + '</strong></div></div><section class="surface-panel finance-table"><div class="panel-heading"><div><span class="eyebrow">OTROS GASTOS</span><h3>Gastos adicionales</h3></div></div>' +
     (expenses || '<div class="panel-empty"><span>' + icon('wallet', 22) + '</span><strong>No hay gastos adicionales</strong><small>Las compras se contabilizan desde el módulo Comprar; registra aquí otros gastos del hogar.</small></div>') + '</section>' +
     '<div class="finance-note">' + icon('shield', 17) + '<span>Las compras se contabilizan una sola vez. Los gastos adicionales se registran por separado para evitar duplicar importes.</span></div>';
 }
+function shopBadge() {
+  return '<span class="mc-shop-mark" aria-hidden="true">' + icon('store', 25) + '</span>';
+}
+function renderHistory() {
+  return sectionHeading('TUS TICKETS Y COMPROBANTES', 'Historial', 'Encuentra lo que compraste, cuánto pagaste y dónde quedó el comprobante.', null, '') + purchaseAlbum();
+}
 function purchaseAlbum() {
-  const history = workspace.purchases.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).map(item =>
-    '<article class="purchase-history-row">' + productThumb(item.items[0]?.name || '') + '<div class="entity-copy"><strong>' + safe(item.storeName || 'Compra sin establecimiento') + '</strong><small>' + dateLabel(item.date) + ' · ' + item.items.length + ' productos · ' + (item.paid ? 'Pagada' : 'Pendiente de pago') + '</small></div><strong class="purchase-total">' + money(item.total) + '</strong><button class="btn btn-secondary btn-small purchase-open-button" data-action="open-saved-purchase" data-id="' + safe(item.id) + '" type="button" aria-label="Abrir la compra de ' + safe(item.storeName || 'sin establecimiento') + '">Ver y editar</button></article>'
+  const matches = workspace.purchases.filter(row =>
+    normalizeText([row.storeName, row.date, ...(row.items || []).map(item => item.name)].join(' ')).includes(normalizeText(searchValue)));
+  const history = matches.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).map(item =>
+    '<article class="purchase-history-row">' + shopBadge() + '<div class="entity-copy"><strong>' + safe(item.storeName || 'Compra sin establecimiento') + '</strong><small>' + dateLabel(item.date) + ' · ' + item.items.length + ' productos · ' + (item.paid ? 'Pagada' : 'Pendiente de pago') + '</small></div><strong class="purchase-total">' + money(item.total) + '</strong><button class="btn btn-secondary btn-small purchase-open-button" data-action="open-saved-purchase" data-id="' + safe(item.id) + '" type="button" aria-label="Abrir la compra de ' + safe(item.storeName || 'sin establecimiento') + '">Ver y editar</button></article>'
   ).join('');
-  return '<section class="surface-panel history-panel"><div class="panel-heading"><div><span class="eyebrow">COMPRAS GUARDADAS</span><h3>Álbum de compras</h3></div><span class="period-chip">' + workspace.purchases.length + ' registros</span></div><div class="b-album">' +
-    (history || '<div class="panel-empty"><strong>Aún no tienes compras guardadas</strong><small>Las compras confirmadas aparecerán aquí.</small></div>') + '</div></section>';
+  return '<section class="surface-panel history-panel"><div class="panel-heading"><div><span class="eyebrow">COMPRAS GUARDADAS</span><h3>Álbum de compras</h3></div><span class="period-chip">' + matches.length + ' registros</span></div><label class="search-field mc-search">' + icon('search', 18) + '<input id="history-search" type="search" value="' + safe(searchValue) + '" placeholder="Buscar por tienda o producto" aria-label="Buscar compras por tienda o producto"></label><div class="b-album">' +
+    (history || (workspace.purchases.length ? '<p class="panel-empty">No hay compras con esa búsqueda.</p>' : '<div class="panel-empty"><strong>Aún no tienes compras guardadas</strong><small>Las compras confirmadas aparecerán aquí.</small></div>') ) + '</div></section>';
 }
 function renderActivity() {
   const filter = normalizeText(searchValue);
   const modules = [...new Set(workspace.activity.map(row=>row.module).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
-  const rows = workspace.activity.filter(row => (!activityModule || row.module === activityModule) &&
-    (!activityDate || String(row.createdAt || '').slice(0,7) === activityDate) && normalizeText(row.module + ' ' + row.action + ' ' + row.description).includes(filter)).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).map(row =>
-    '<div class="timeline-row"><span class="timeline-dot"></span><div class="timeline-content"><div><strong>' + safe(row.description) + '</strong><span class="timeline-module">' + safe(row.module) + '</span></div><small>' + new Date(row.createdAt).toLocaleString('es-PA', { dateStyle: 'medium', timeStyle: 'short' }) + '</small></div></div>'
-  ).join('');
-  return sectionHeading('TUS COMPRAS PASADAS', 'Historial', 'Abre tus compras, comprobantes y movimientos del hogar.', null, '') + purchaseAlbum() +
-    '<section class="surface-panel timeline-panel"><div class="panel-heading"><div><span class="eyebrow">REGISTRO DE OPERACIONES</span><h3>Todo lo que ha ocurrido</h3></div><label class="search-field">' + icon('search', 16) + '<input id="activity-search" type="search" value="' + safe(searchValue) + '" placeholder="Buscar en el historial"></label></div>' +
-    '<div class="form-grid"><label class="field"><span>Módulo</span><select id="activity-module"><option value="">Todos los módulos</option>' + modules.map(m => '<option value="' + safe(m) + '" ' + (m === activityModule ? 'selected' : '') + '>' + safe(m) + '</option>').join('') + '</select></label><label class="field"><span>Mes</span><input type="month" id="activity-date" value="' + safe(activityDate) + '"></label></div>' +
-    (rows || '<div class="panel-empty"><span>' + icon('clock', 22) + '</span><strong>Sin movimientos registrados</strong><small>Cuando realices operaciones, aparecerán aquí en orden cronológico.</small></div>') + '</section>';
+  const records = workspace.activity.filter(row => (!activityModule || row.module === activityModule) &&
+    (!activityDate || String(row.createdAt || '').slice(0,7) === activityDate) && normalizeText(row.module + ' ' + row.action + ' ' + row.description).includes(filter))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  let lastDay;
+  const rows = records.map(row => {
+    const time = new Date(row.createdAt);
+    const date = Number.isFinite(time.getTime()) ? time.toLocaleDateString('es-PA', {dateStyle:'long'}) : 'Sin fecha';
+    const day = date === lastDay ? '' : '<h4 class="mc-day">' + safe(date) + '</h4>';
+    lastDay = date;
+    const glyph = ({Compras:'cart',Finanzas:'wallet',Inventario:'box',Establecimientos:'store',Listas:'calendar'})[row.module] || 'clock';
+    return day + '<div class="mc-event"><span class="mc-event-mark">' + icon(glyph, 20) + '</span><div><strong>' + safe(row.action || row.module) + '</strong><p>' + safe(row.description) + '</p><small>' + safe(row.module || 'General') + '</small></div><time>' + (Number.isFinite(time.getTime()) ? time.toLocaleTimeString('es-PA', {timeStyle:'short'}) : '') + '</time></div>';
+  }).join('');
+  return sectionHeading('REGISTRO DE CAMBIOS', 'Actividad', 'Consulta los movimientos del hogar sin mezclarlos con tus comprobantes.', null, '') +
+    '<section class="surface-panel timeline-panel"><div class="panel-heading"><div><span class="eyebrow">MOVIMIENTOS</span><h3>Línea de tiempo</h3></div><span class="period-chip">' + records.length + ' registros</span></div><label class="search-field mc-search">' + icon('search', 18) + '<input id="activity-search" type="search" value="' + safe(searchValue) + '" placeholder="Buscar movimiento" aria-label="Buscar en Actividad"></label>' +
+    '<div class="form-grid mc-filters"><label class="field"><span>Módulo</span><select id="activity-module"><option value="">Todos los módulos</option>' + modules.map(m => '<option value="' + safe(m) + '" ' + (m === activityModule ? 'selected' : '') + '>' + safe(m) + '</option>').join('') + '</select></label><label class="field"><span>Mes</span><input type="month" id="activity-date" value="' + safe(activityDate) + '"></label></div>' +
+    (rows || '<p class="panel-empty">' + (workspace.activity.length ? 'No hay movimientos con esos filtros.' : 'Todavía no hay movimientos registrados.') + '</p>') + '</section>';
 }
 function renderMore() {
   const links = [
     { id: 'planificar', title: 'Mis listas', text: 'Prepara lo que te hace falta.', icon: 'calendar' },
     { id: 'finanzas', title: 'Finanzas', text: 'Presupuesto y gastos.', icon: 'wallet' },
-    { id: 'actividad', title: 'Actividad', text: 'Historial de operaciones y cambios.', icon: 'clock' },
+    { id: 'historial', title: 'Historial de compras', text: 'Tickets, compras y comprobantes.', icon: 'cart' },
+    { id: 'actividad', title: 'Actividad', text: 'Movimientos y cambios del hogar.', icon: 'clock' },
     { id: 'catalogo', title: 'Catálogo de productos', text: 'Organiza productos, categorías y unidades.', icon: 'grid' },
     { id: 'establecimientos', title: 'Establecimientos', text: 'Administra los lugares donde compras.', icon: 'store' },
     { id: 'reportes', title: 'Reportes', text: 'Descarga resúmenes y respaldos.', icon: 'chart' },
@@ -375,7 +400,7 @@ function renderCatalog() {
   const visible = products.filter(row => (aisleFilter === 'all' || aisleFor(row) === aisleFilter) && normalizeText(row.name + ' ' + (row.category || '')).includes(normalizeText(searchValue)));
   const rows = visible.map((row, i) =>
     '<article class="catalog-row b-product shade' + (i % 4) + '">' + productThumb(row.name, row.category) + '<div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.category || 'Sin categoría') + ' · ' + safe(row.unit || 'unidad') + ' · ITBMS ' + (validTaxRate(row.taxRate) ? row.taxRate + '%' : 'sin clasificar') + '</small></div>' +
-    '<button class="btn btn-primary pill" data-action="catalog-list" data-id="' + safe(row.id) + '">+ A mi lista</button><div class="b-catalog-tools"><button class="btn btn-secondary btn-small" data-action="edit-product-tax" data-id="' + safe(row.id) + '">ITBMS</button><button class="icon-button danger-ghost" data-action="deactivate-product" data-id="' + safe(row.id) + '" aria-label="Desactivar ' + safe(row.name) + '">' + icon('close', 16) + '</button></div></article>'
+    '<button class="btn btn-primary pill" data-action="catalog-list" data-id="' + safe(row.id) + '">+ A mi lista</button><div class="b-catalog-tools"><button class="btn btn-secondary btn-small" data-action="choose-product-picture" data-source="catalog" data-id="' + safe(row.id) + '" aria-label="Cambiar imagen de ' + safe(row.name) + '">' + icon('image', 16) + '</button><button class="btn btn-secondary btn-small" data-action="edit-product-tax" data-id="' + safe(row.id) + '">ITBMS</button><button class="icon-button danger-ghost" data-action="deactivate-product" data-id="' + safe(row.id) + '" aria-label="Desactivar ' + safe(row.name) + '">' + icon('close', 16) + '</button></div></article>'
   ).join('');
   const buttons = [{ id: 'all', title: 'Todos' }, ...aisles];
   return sectionHeading('MI COMPRA / EXPLORAR', 'Pasillos', 'Elige un pasillo, encuentra tus productos y añádelos a tu lista.', 'new-product', 'Nuevo producto') +
@@ -391,11 +416,11 @@ function renderStores() {
   const rows = workspace.stores.map(row => {
     const archived = row.active === false;
     const prior = seenAt.get(row.id);
-    return '<div class="catalog-row"><span class="product-avatar store-avatar">' + icon('store', 18) +
-      '</span><div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.location || 'Sin ubicación adicional') +
-      (prior ? ' · Última compra: ' + safe(dateLabel(prior)) : '') + '</small></div>' +
+    return '<article class="mc-store-row">' + shopBadge() +
+      '<div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.location || 'Sin ubicación adicional') +
+      (prior ? ' · Última compra: ' + safe(dateLabel(prior)) : '') + '</small><span class="status-chip ' + (archived ? 'chip-open' : 'chip-done') + '">' + (archived ? 'Archivado' : 'Activo') + '</span></div>' +
       '<button class="btn btn-secondary btn-small" data-action="delete-store" data-archive="' + String(!archived) + '" data-id="' +
-      safe(row.id) + '">' + (archived ? 'Reactivar' : 'Archivar') + '</button></div>';
+      safe(row.id) + '">' + (archived ? 'Reactivar' : 'Archivar') + '</button></article>';
   }).join('');
   return sectionHeading('LUGARES DE COMPRA', 'Establecimientos', 'Guarda los lugares donde sueles realizar tus compras.', 'new-store', 'Añadir establecimiento') +
     '<section class="surface-panel inventory-panel"><div class="panel-heading"><div><span class="eyebrow">TUS ESTABLECIMIENTOS</span><h3>' + workspace.stores.length + ' registrados</h3></div></div>' +
@@ -470,20 +495,21 @@ function renderSettings() {
   const user = store.getUser();
   const isOwner = store.isWorkspaceOwner();
   const accessLabel = isOwner ? 'Propietario' : (user ? 'Miembro' : 'Acceso limitado');
+  const group = (label, subtitle, glyph, body, kind = '') => '<details class="mc-setting ' + kind + '" data-setting="' + glyph + '"' + (openSettings.has(glyph) ? ' open' : '') + '><summary><span class="mc-event-mark">' + icon(glyph, 20) + '</span><div><strong>' + label + '</strong><small>' + subtitle + '</small></div>' + icon('chevron', 16) + '</summary><div class="mc-setting-body">' + body + '</div></details>';
   return sectionHeading('PREFERENCIAS Y SEGURIDAD', 'Configuración', 'Administra tu cuenta, la moneda y la protección de tus datos.', null, '') +
-    '<div class="settings-layout"><section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">CUENTA</span><h3>Acceso y sincronización</h3></div><span class="status-chip ' + (user ? 'chip-done' : 'chip-open') + '">' + (user ? 'Conectada' : 'Sin cuenta') + '</span></div>' +
+    '<div class="mc-settings"><section class="surface-panel settings-card mc-account"><div class="panel-heading"><div><span class="eyebrow">CUENTA</span><h3>Acceso y sincronización</h3></div><span class="status-chip ' + (user ? 'chip-done' : 'chip-open') + '">' + (user ? 'Conectada' : 'Sin cuenta') + '</span></div>' +
     '<div class="account-summary"><span class="account-avatar">' + initials(user?.email) + '</span><div><strong>' + safe(user?.email || 'Modo local') + '</strong><small>' + (user ? 'Tus datos se sincronizan con esta cuenta.' : 'Inicia sesión para sincronizar entre dispositivos.') + '</small></div></div>' +
     '<button class="btn btn-secondary" data-action="open-auth">' + (user ? 'Administrar cuenta' : 'Iniciar sesión') + '</button></section>' +
-    '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">ADMINISTRACIÓN</span><h3>Gestión de usuarios y accesos</h3></div><span class="status-chip ' + (isOwner ? 'chip-done' : 'chip-open') + '">' + accessLabel + '</span></div><p class="settings-description">Administra quién puede ingresar a Mi Compra y compartir la información autorizada. Cada persona utiliza su propia cuenta y contraseña.</p>' + (!isOwner ? '<p class="settings-description">Solo la cuenta propietaria puede enviar invitaciones a nuevos usuarios.</p>' : '') + '<div class="settings-actions"><button class="btn btn-primary" data-action="new-access-user" ' + (!isOwner ? 'disabled' : '') + '>Invitar usuario por correo</button><button class="btn btn-secondary" data-action="refresh-access-users" ' + (!isOwner ? 'disabled' : '') + '>Actualizar lista</button></div>' +
+    group('Usuarios y dispositivos','Accesos y equipos','shield','<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">ADMINISTRACIÓN</span><h3>Gestión de usuarios y accesos</h3></div><span class="status-chip ' + (isOwner ? 'chip-done' : 'chip-open') + '">' + accessLabel + '</span></div><p class="settings-description">Administra quién puede ingresar a Mi Compra y compartir la información autorizada. Cada persona utiliza su propia cuenta y contraseña.</p>' + (!isOwner ? '<p class="settings-description">Solo la cuenta propietaria puede enviar invitaciones a nuevos usuarios.</p>' : '') + '<div class="settings-actions"><button class="btn btn-primary" data-action="new-access-user" ' + (!isOwner ? 'disabled' : '') + '>Invitar usuario por correo</button><button class="btn btn-secondary" data-action="refresh-access-users" ' + (!isOwner ? 'disabled' : '') + '>Actualizar lista</button></div>' +
      (isOwner ? '<div class="access-user-list"><h4>Usuarios con acceso</h4>' + (accessUsersLoading ? '<p class="settings-description">Cargando usuarios…</p>' : accessUsers.length ? accessUsers.map(member => '<div class="access-user-row"><div class="account-avatar">' + initials(member.email) + '</div><div class="access-user-info"><strong>' + safe(member.email || 'Correo no disponible') + '</strong><small>Acceso activo · ' + safe(member.role || 'Miembro') + '</small></div><button class="btn btn-danger btn-small" data-action="revoke-access-user" data-id="' + safe(member.uid) + '">Revocar</button></div>').join('') : '<p class="settings-description">Todavía no hay otros usuarios autorizados en este espacio.</p>') + '</div>' : '<p class="settings-description">La lista de usuarios solo está disponible para el propietario.</p>') +
      (isOwner ? '<div class="access-user-list"><h4>Compatibilidad de dispositivos</h4><p class="settings-description">Solo aparecen equipos que ya abrieron esta versión preparada para la migración. Los dispositivos antiguos no aparecerán hasta que se actualicen y vuelvan a iniciar sesión.</p><div class="settings-actions"><button class="btn btn-secondary" data-action="refresh-client-devices">Actualizar dispositivos</button></div>' +
-       (clientDevicesLoading ? '<p class="settings-description">Consultando dispositivos…</p>' : clientDevices.length ? clientDevices.map(device => '<div class="access-user-row"><div class="account-avatar">↗</div><div class="access-user-info"><strong>' + safe(device.userAgent.slice(0, 85)) + '</strong><small>' + safe(device.appVersion) + ' · ' + safe(device.uid.slice(0, 10)) + ' · Última conexión: ' + safe(device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString('es-PA') : 'sin fecha') + '</small></div></div>').join('') : '<p class="settings-description">Todavía no hay dispositivos registrados con esta versión.</p>') + '</div>' : '') + '</section>' +
-    '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">FINANZAS</span><h3>Categorías de gastos</h3></div></div><p class="settings-description">Crea categorías personalizadas para organizar tus gastos. Las categorías estarán disponibles al registrar un gasto en Finanzas y se sincronizarán entre dispositivos.</p><div class="settings-actions"><button class="btn btn-primary" data-action="new-finance-category">' + icon('plus', 15) + 'Nueva categoría</button></div><p class="settings-description">' + financeCategoryNames().map(name => safe(name)).join(' · ') + '</p></section>' +
-    '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">PREFERENCIAS</span><h3>Moneda de visualización</h3></div></div><form data-form="currency" class="settings-form"><label class="field"><span>Moneda</span><select name="currency"><option value="USD" ' + (workspace.profile.currency === 'USD' ? 'selected' : '') + '>Dólar estadounidense (USD)</option><option value="PAB" ' + (workspace.profile.currency === 'PAB' ? 'selected' : '') + '>Balboa panameño (PAB)</option></select></label><button class="btn btn-primary" type="submit">Guardar preferencia</button></form></section>' +
-    (isOwner ? '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">MIGRACIÓN SEGURA</span><h3>Copiar datos a la nueva estructura</h3></div><span class="status-chip chip-open">Sin borrar originales</span></div><p class="settings-description">Copia productos, establecimientos, listas y artículos, compras, inventario, movimientos, gastos, presupuestos, actividad, perfil y registros de eliminación. Después comprueba cada registro. Esta etapa no cambia la lectura ni la escritura de la aplicación.</p><div class="settings-actions"><button class="btn btn-primary" data-action="run-workspace-migration">Iniciar copia y verificación</button></div><p class="settings-description">Puedes volver a ejecutarla: utiliza identificadores estables y actualiza la copia sin crear duplicados. El documento original se conserva.</p></section>' : '') +
-    '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">TUS DATOS</span><h3>Respaldo y recuperación</h3></div></div><p class="settings-description">Descarga una copia verificada desde Firebase: incluye productos, compras, historial y la compra compartida en curso. Si hay cambios pendientes, espera su sincronización antes de exportar.</p><div class="settings-actions"><button class="btn btn-secondary" data-action="download-backup">' + icon('download', 15) + 'Descargar copia</button>' + (isOwner ? '<label class="btn btn-secondary file-button">' + icon('upload', 15) + 'Restaurar copia<input id="restore-file" type="file" accept="application/json,.json" hidden></label>' : '') + '</div><p class="settings-description">Importante: los archivos de facturas adjuntas no forman parte del respaldo JSON. Puedes descargarlos por separado desde Comprar → Ver y editar. La recuperación está reservada al propietario, conserva los datos existentes y nunca sustituye una compra activa.</p></section>' +
-    (isOwner ? '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">RESTABLECIMIENTO</span><h3>Restablecer aplicación</h3></div><span class="status-chip chip-open">Acción irreversible</span></div><p class="settings-description">Borra todos los datos de Mi Compra: listas, catálogo, establecimientos, compras, inventario, movimientos, gastos, presupuestos e historial. El borrado también se sincroniza con la nube y los demás dispositivos.</p><div class="settings-actions"><button class="btn btn-danger" data-action="open-reset">Restablecer y borrar todos los datos</button></div><p class="settings-description">Tu cuenta y contraseña seguirán activas. Se eliminará únicamente la información guardada dentro de la aplicación.</p></section>' : '') +
-    '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">PLATAFORMA</span><h3>Mi Compra 2.0</h3></div><span class="version-tag">v2.0</span></div><p class="settings-description">Nueva estructura de planificación, compras, inventario y finanzas. Las funcionalidades de la versión anterior ya no forman parte de la navegación de esta aplicación.</p><div class="settings-footnote">' + statusLabel() + '</div></section></div>';
+       (clientDevicesLoading ? '<p class="settings-description">Consultando dispositivos…</p>' : clientDevices.length ? clientDevices.map(device => '<div class="access-user-row"><div class="account-avatar">↗</div><div class="access-user-info"><strong>' + safe(device.userAgent.slice(0, 85)) + '</strong><small>' + safe(device.appVersion) + ' · ' + safe(device.uid.slice(0, 10)) + ' · Última conexión: ' + safe(device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString('es-PA') : 'sin fecha') + '</small></div></div>').join('') : '<p class="settings-description">Todavía no hay dispositivos registrados con esta versión.</p>') + '</div>' : '') + '</section>') +
+    group('Preferencias de compra','Moneda y categorías de gastos','settings','<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">FINANZAS</span><h3>Categorías de gastos</h3></div></div><p class="settings-description">Crea categorías personalizadas para organizar tus gastos. Las categorías estarán disponibles al registrar un gasto en Finanzas y se sincronizarán entre dispositivos.</p><div class="settings-actions"><button class="btn btn-primary" data-action="new-finance-category">' + icon('plus', 15) + 'Nueva categoría</button></div><p class="settings-description">' + financeCategoryNames().map(name => safe(name)).join(' · ') + '</p></section>' +
+    '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">PREFERENCIAS</span><h3>Moneda de visualización</h3></div></div><form data-form="currency" class="settings-form"><label class="field"><span>Moneda</span><select name="currency"><option value="USD" ' + (workspace.profile.currency === 'USD' ? 'selected' : '') + '>Dólar estadounidense (USD)</option><option value="PAB" ' + (workspace.profile.currency === 'PAB' ? 'selected' : '') + '>Balboa panameño (PAB)</option></select></label><button class="btn btn-primary" type="submit">Guardar preferencia</button></form></section>') +
+    group('Respaldo y recuperación','Descarga o restaura una copia','download', '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">TUS DATOS</span><h3>Tus datos</h3></div></div><p class="settings-description">El respaldo guarda los datos de la app. Descarga las facturas adjuntas por separado desde Historial. La recuperación conserva tus registros y no sustituye una compra activa.</p><div class="settings-actions"><button class="btn btn-secondary" data-action="download-backup">Descargar copia</button>' + (isOwner ? '<label class="btn btn-secondary file-button">Restaurar copia<input id="restore-file" type="file" accept="application/json,.json" hidden></label>' : '') + '</div></section>') +
+    (isOwner ? group('Opciones avanzadas','Migración y restablecimiento','filter', '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">MIGRACIÓN SEGURA</span><h3>Copiar datos a la nueva estructura</h3></div><span class="status-chip chip-open">Sin borrar originales</span></div><p class="settings-description">Copia productos, establecimientos, listas y artículos, compras, inventario, movimientos, gastos, presupuestos, actividad, perfil y registros de eliminación. Después comprueba cada registro. Esta etapa no cambia la lectura ni la escritura de la aplicación.</p><div class="settings-actions"><button class="btn btn-primary" data-action="run-workspace-migration">Iniciar copia y verificación</button></div><p class="settings-description">Puedes volver a ejecutarla: utiliza identificadores estables y actualiza la copia sin crear duplicados. El documento original se conserva.</p></section>' +
+    '<section class="surface-panel settings-card"><div class="panel-heading"><div><span class="eyebrow">RESTABLECIMIENTO</span><h3>Restablecer aplicación</h3></div><span class="status-chip chip-open">Acción irreversible</span></div><p class="settings-description">Borra todos los datos de Mi Compra: listas, catálogo, establecimientos, compras, inventario, movimientos, gastos, presupuestos e historial. El borrado también se sincroniza con la nube y los demás dispositivos.</p><div class="settings-actions"><button class="btn btn-danger" data-action="open-reset">Restablecer y borrar todos los datos</button></div><p class="settings-description">Tu cuenta y contraseña seguirán activas. Se eliminará únicamente la información guardada dentro de la aplicación.</p></section>', 'mc-advanced') : '') +
+    '<p class="mc-version">Mi Compra · Estantería</p></div>';
 }
 function viewContent() {
   switch (currentView) {
@@ -492,6 +518,7 @@ function viewContent() {
     case 'comprar': return renderShopping();
     case 'inventario': return renderInventory();
     case 'finanzas': return renderFinance();
+    case 'historial': return renderHistory();
     case 'actividad': return renderActivity();
     case 'mas': return renderMore();
     case 'catalogo': return renderCatalog();
@@ -504,6 +531,16 @@ function viewContent() {
 function modalHtml() {
   if (!modalName) return '';
   const close = '<button class="icon-button modal-close" type="button" data-action="close-modal" aria-label="Cerrar">' + icon('close', 19) + '</button>';
+  if (modalName === 'product-picture') {
+    const {name,category} = modalData;
+    const automatic = productVisualFor(name,category);
+    const selected = photoPicks.get(photoUser(),name);
+    const choices = visualChoices(name,category);
+    return '<div class="modal-backdrop" data-action="close-modal"><section class="modal-card mc-photo-picker" role="dialog" aria-modal="true" aria-label="Imagen del producto" data-modal-card><div class="modal-heading"><div><span class="eyebrow">IMAGEN DEL PRODUCTO</span><h2>' + safe(name) + '</h2></div>' + close + '</div>' +
+      '<p class="modal-description">La app elige por ti. Si prefieres otra imagen, elige una referencia. Se recordará en este navegador, sin cambiar el producto ni el precio.</p><div class="mc-photo-current"><img src="' + safe(automatic.src) + '" alt="" width="44" height="44"><div><strong>Automática</strong><small>' + (automatic.kind==='generic' ? 'Sin coincidencia clara' : 'Sugerida por nombre y presentación') + '</small></div><button type="button" class="btn btn-secondary btn-small" data-action="save-product-picture" data-key="">Usar automática</button></div>' +
+      '<label class="search-field mc-search">' + icon('search', 18) + '<input id="image-reference-search" type="search" placeholder="Buscar otra imagen" aria-label="Buscar otra imagen"></label><p class="mc-photo-none" hidden>No se encontró otra imagen. Puedes seguir usando la automática.</p><div class="mc-photo-grid">' + choices.map(row =>
+      '<button type="button" class="mc-photo-option" data-action="save-product-picture" data-key="' + safe(row.key) + '" data-image-search="' + safe(normalizeText(row.label + ' ' + row.terms)) + '" aria-pressed="' + (row.key===selected) + '"><img src="' + safe(row.src) + '" alt="" width="48" height="48" loading="lazy"><span>' + safe(row.label) + '</span></button>').join('') + '</div></section></div>';
+  }
   if (modalName === 'auth') {
     const user = store.getUser();
     if (user) return '<div class="modal-backdrop" data-action="close-modal"><section class="modal-card" role="dialog" aria-modal="true" aria-label="Cuenta" data-modal-card><div class="modal-heading"><div><span class="eyebrow">TU ESPACIO PERSONAL</span><h2>Cuenta conectada</h2></div>' + close + '</div><div class="account-summary account-summary-modal"><span class="account-avatar">' + initials(user.email) + '</span><div><strong>' + safe(user.email) + '</strong><small>Sincronización entre tus dispositivos activada.</small></div></div><button class="btn btn-danger btn-wide" data-action="sign-out">Cerrar sesión</button></section></div>';
@@ -646,7 +683,7 @@ function modalHtml() {
 }
 
 function authScreen() {
-  return '<main class="auth-gate"><section class="auth-card"><div class="auth-brand"><span class="brand-mark">' + icon('leaf', 25) + '</span><span class="brand-name">mi<span>compra</span></span></div><p class="eyebrow">ACCESO SEGURO</p><h1>Bienvenido de nuevo</h1><p class="auth-gate-copy">Inicia sesión para acceder a tus listas, compras, inventario y finanzas. El acceso requiere invitación del propietario.</p><form data-form="auth"><label class="field"><span>Correo electrónico</span><input name="email" type="email" required autocomplete="email" placeholder="tu@correo.com"></label><label class="field"><span>Contraseña</span><input name="password" type="password" required autocomplete="current-password" placeholder="Tu contraseña"></label><button class="btn btn-primary btn-wide" type="submit">Iniciar sesión ' + icon('arrow', 15) + '</button></form><div class="auth-links"><button data-action="forgot-password">¿Olvidaste tu contraseña?</button></div><p class="auth-note">Acceso exclusivo para usuarios autorizados por el propietario. La sesión se mantendrá activa hasta que cierres sesión.</p><p class="auth-note">Estantería · 2.3.3</p><div data-apk-notice>' + apkNotice() + '</div></section><div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></main>';
+  return '<main class="auth-gate"><section class="auth-card"><div class="auth-brand"><span class="brand-mark">' + icon('leaf', 25) + '</span><span class="brand-name">mi<span>compra</span></span></div><p class="eyebrow">ACCESO SEGURO</p><h1>Bienvenido de nuevo</h1><p class="auth-gate-copy">Inicia sesión para acceder a tus listas, compras, inventario y finanzas. El acceso requiere invitación del propietario.</p><form data-form="auth"><label class="field"><span>Correo electrónico</span><input name="email" type="email" required autocomplete="email" placeholder="tu@correo.com"></label><label class="field"><span>Contraseña</span><input name="password" type="password" required autocomplete="current-password" placeholder="Tu contraseña"></label><button class="btn btn-primary btn-wide" type="submit">Iniciar sesión ' + icon('arrow', 15) + '</button></form><div class="auth-links"><button data-action="forgot-password">¿Olvidaste tu contraseña?</button></div><p class="auth-note">Acceso exclusivo para usuarios autorizados por el propietario. La sesión se mantendrá activa hasta que cierres sesión.</p><p class="auth-note">Estantería · 2.3.4</p><div data-apk-notice>' + apkNotice() + '</div></section><div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></main>';
 }
 
 function render() {
@@ -663,7 +700,7 @@ function render() {
   const page = viewContent();
   root.innerHTML = '<div class="app-shell estanteria-app' + (currentView === 'comprar' && purchaseDraft.length ? ' has-purchase-summary' : '') + '"><main class="main-workspace"><header class="b-nav"><button class="b-mark" data-action="navigate" data-view="inicio">Mi Compra<span aria-hidden="true">✦</span></button><div class="topbar-actions">' +
     statusLabel() + '<button class="pill b-account" data-action="open-auth" aria-label="Mi cuenta">' + initials(store.getUser()?.email) + '</button><button class="pill b-menu" data-action="navigate" data-view="mas">Mi hogar ' + icon('menu', 15) + '</button></div></header><div class="page-container b-main" data-view="' + safe(currentView) + '">' +
-    '<div data-apk-notice>' + apkNotice() + '</div>' + page + '<footer class="app-footer"><span>Mi Compra 2.3.3 · Estantería</span></footer></div></main>' + mobileNav() + '<div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></div>';
+    '<div data-apk-notice>' + apkNotice() + '</div>' + page + '<footer class="app-footer"><span>Mi Compra 2.3.4 · Estantería</span></footer></div></main>' + mobileNav() + '<div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></div>';
 
 }
 function openModal(name, data = {}) { modalName = name; modalData = data; render(); }
@@ -1086,6 +1123,17 @@ function handleAction(action, target) {
       logActivity('Finanzas', 'Gasto eliminado', row.title + ' · ' + money(row.amount));
       persist('Gasto eliminado.');
     }
+  } else if (action === 'choose-product-picture') {
+    const rows = target.dataset.source === 'bag' ? purchaseDraft : workspace.products;
+    const row = rows.find(item => item.id === target.dataset.id);
+    if (row?.name) openModal('product-picture',{name:row.name,category:productCategoryForVisual(row.name,row.category)});
+  } else if (action === 'save-product-picture') {
+    if (modalName !== 'product-picture') return;
+    const choice = target.dataset.key;
+    const result = photoPicks.set(photoUser(),modalData.name,choice);
+    if (!result.saved) return;
+    closeModal();
+    showToast(!result.persistent ? 'Imagen cambiada para esta sesión.' : (choice ? 'Imagen guardada en este navegador.' : 'Restaurada la imagen automática.'));
   } else if (action === 'edit-product-tax') {
     openModal('edit-product-tax', { id });
   } else if (action === 'deactivate-product') {
@@ -1425,6 +1473,10 @@ root.addEventListener('click', event => {
 root.addEventListener('click', event => {
   const summary = event.target.closest('summary');
   const details = summary?.parentElement;
+  if (details?.matches('.mc-setting')) {
+    const key = details.dataset.setting;
+    if (details.open) openSettings.delete(key); else openSettings.add(key);
+  }
   if (details?.matches('.b-add')) expandPurchaseForm = !details.open;
   if (details?.matches('.b-bag-edit')) {
     const key = details.dataset.editKey;
@@ -1433,6 +1485,17 @@ root.addEventListener('click', event => {
 });
 root.addEventListener('submit', handleSubmit);
 root.addEventListener('input', event => {
+  if (event.target.id === 'image-reference-search') {
+    const query=normalizeText(event.target.value);
+    const dialog=event.target.closest('.mc-photo-picker');
+    let shown=0;
+    for(const option of dialog.querySelectorAll('[data-image-search]')) {
+      option.hidden=!option.dataset.imageSearch.includes(query);
+      if (!option.hidden) shown++;
+    }
+    dialog.querySelector('.mc-photo-none').hidden=shown>0;
+    return;
+  }
   if (event.target.matches('input[name="name"], input[name="category"]')) {
     const form = event.target.closest('form');
     const preview = form?.querySelector('[data-photo-preview]');
@@ -1440,8 +1503,8 @@ root.addEventListener('input', event => {
       const name = form.querySelector('input[name="name"]')?.value.trim();
       const category = productCategoryForVisual(name, form.querySelector('input[name="category"]')?.value);
       preview.hidden = !name;
-      const imageKind = name ? productVisualFor(name, category).kind : '';
-      preview.innerHTML = name ? productThumb(name, category) + '<small>' + ({ photo: 'Imagen automática de referencia', approximate: 'Imagen de referencia · producto similar', generic: 'Imagen genérica · producto sin identificar' }[imageKind]) + '</small>' : '';
+      const imageKind = name ? currentProductVisual(name, category).kind : '';
+      preview.innerHTML = name ? productThumb(name, category) + '<small>' + ({ photo: 'Imagen automática de referencia', approximate: 'Imagen de referencia · producto similar', generic: 'Imagen genérica · producto sin identificar', chosen: 'Tu imagen guardada' }[imageKind]) + '</small>' : '';
     }
   }
   if (event.target.closest('form[data-form="edit-saved-purchase"]')) {
@@ -1479,7 +1542,7 @@ root.addEventListener('input', event => {
     return;
   }
   const id = event.target.id;
-  if (['inventory-search', 'catalog-search', 'activity-search'].includes(id)) {
+  if (['inventory-search', 'catalog-search', 'activity-search', 'history-search'].includes(id)) {
     const position = event.target.selectionStart;
     searchValue = event.target.value;
     const active = id;
