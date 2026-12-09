@@ -61,7 +61,7 @@ test('el inicio de sesión devuelve la navegación a Inicio', async () => {
 test('la aplicación registra el service worker para instalación PWA', async () => {
   const app = await read('./app.js');
   const html = await read('../../index.html');
-  assert.match(app, /navigator\.serviceWorker\.register\('\/sw\.js'\)/);
+  assert.match(app, /navigator\.serviceWorker\.register\(new URL\(import\.meta\.env\.BASE_URL \+ 'sw\.js', location\.href\), \{ updateViaCache: 'none' \}\)/);
   assert.match(html, /rel="manifest" href="\/manifest\.webmanifest"/);
 });
 

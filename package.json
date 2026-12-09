@@ -1,18 +1,20 @@
 {
   "name": "mi-compra-2",
   "private": true,
-  "version": "2.3.0",
+  "version": "2.3.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "test": "node --test",
     "preview": "vite preview",
-    "android:sync": "npm run build && cap sync android",
+    "android:sync": "vite build --base ./ && cap sync android",
     "android:debug": "npm run android:sync && cd android && ./gradlew assembleDebug"
   },
   "dependencies": {
     "@capacitor/android": "8.6.0",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/browser": "8.0.5",
     "@capacitor/core": "8.6.0",
     "@supabase/supabase-js": "2.119.0",
     "firebase": "^12.5.0"
