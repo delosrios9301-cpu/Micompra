@@ -61,16 +61,16 @@ test('the visual resolver distinguishes known foods, plausible typos and unsuppo
     ['pan de molde', 'pan', 'photo'],
     ['jabón en barra', 'jabon', 'photo'],
     ['detergente para ropa', 'detergente', 'photo'],
-    ['artículo personalizado', 'bolsa', 'generic'],
-    ['huecos', 'bolsa', 'generic'],
-    ['nuevos', 'bolsa', 'generic'],
-    ['/assets/lechuga.webp', 'bolsa', 'generic'],
-    ['', 'bolsa', 'generic']
+    ['artículo personalizado', 'grocery', 'generic'],
+    ['huecos', 'grocery', 'generic'],
+    ['nuevos', 'grocery', 'generic'],
+    ['/assets/lechuga.webp', 'grocery', 'generic'],
+    ['', 'grocery', 'generic']
   ]) {
     const result = productVisualFor(input);
     assert.equal(result.key, expected, input);
     assert.equal(result.kind, kind, input);
-    assert.match(result.src, /^file:/);
+    assert.match(result.src, kind === 'generic' ? /^data:image\/svg/ : /^file:/);
   }
 });
 
@@ -99,8 +99,8 @@ test('unsupported names show a transparent category cue or the generic bag, neve
   }
   const empty = productVisualFor(undefined);
   assert.equal(empty.kind, 'generic');
-  assert.equal(empty.key, 'bolsa');
-  assert.ok(empty.src.endsWith('/producto-bolsa.webp'));
+  assert.equal(empty.key, 'grocery');
+  assert.match(empty.src, /^data:image\/svg/);
 });
 
 test('all 12 local cutouts include WebP alpha and stay small enough for app-bundle inline', () => {
@@ -146,4 +146,33 @@ test('packaged pasta, tomato paste and toothpaste use distinct offline reference
   assert.notEqual(productVisualFor('pasta para soldadura').key, 'pasta');
   assert.notEqual(productVisualFor('https://example.org/pasta-de-dientes').key, 'toothpaste');
   assert.notEqual(productVisualFor('pasta de dientes sabor fettuccine').key, 'fettuccine');
+});
+
+test('distinguishes resealable bags, fresh carrots and four potato preparations', () => {
+  const examples = {
+    'zip-bag': ['Ziploc', 'Ziplock 20 unidades', 'Bolsa Zip Lock', 'bolsitas resellables', 'bolsas con cierre hermético'],
+    carrot: ['Zanahoria', 'ZANAHORIAS 1 kg', '2 zanorias', 'zanahoria mini'],
+    'frozen-fries': ['Papa frita', 'French fries congeladas', 'Papas congeladas para freír', 'Bolsa de papas ya picadas', 'Papas en bastones congeladas 500 g'],
+    'potato-chips': ['Papas fritas chips','Chips de papa','papitas fritas', 'Papas onduladas'],
+    'raw-potato': ['Papa', '2 papas', 'Papa amarilla'],
+    'cooked-fries': ['Papas fritas caseras', 'Papas fritas cocidas'],
+  };
+  const photos = [];
+  for (const [type, names] of Object.entries(examples)) {
+    for (const name of names) {
+      const visual = productVisualFor(name);
+      assert.equal(visual.key, type, name);
+      const bytes = readFileSync(new URL(visual.src));
+      assert.equal(bytes.subarray(8,16).toString(), 'WEBPVP8X');
+      assert.ok(bytes[20] & 0x10);
+      assert.ok(bytes.length < 4096);
+    }
+    photos.push(productVisualFor(names[0]).src);
+  }
+  assert.equal(new Set(photos).size, photos.length);
+  assert.equal(productVisualFor('jugo de zanahoria').key,'jugo');
+  assert.notEqual(productVisualFor('recipiente Ziploc').key,'zip-bag');
+  assert.notEqual(productVisualFor('bolsa de basura').key,'zip-bag');
+  assert.notEqual(productVisualFor('zanahoria rallada').key,'carrot');
+  assert.notEqual(productVisualFor('salsa para papas fritas').key,'frozen-fries');
 });
