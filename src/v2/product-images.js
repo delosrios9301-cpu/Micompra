@@ -24,6 +24,12 @@ const TYPE_PHOTOS = Object.freeze({
   'spaghetti': new URL('./assets/producto-spaghetti.webp', import.meta.url).href,
   'pasta': new URL('./assets/producto-pasta.webp', import.meta.url).href,
   'oil': new URL('./assets/producto-oil.webp', import.meta.url).href,
+  'zip-bag': new URL('./assets/producto-zip-bag.webp', import.meta.url).href,
+  'carrot': new URL('./assets/producto-carrot.webp', import.meta.url).href,
+  'frozen-fries': new URL('./assets/producto-frozen-fries.webp', import.meta.url).href,
+  'potato-chips': new URL('./assets/producto-potato-chips.webp', import.meta.url).href,
+  'raw-potato': new URL('./assets/producto-raw-potato.webp', import.meta.url).href,
+  'cooked-fries': new URL('./assets/producto-cooked-fries.webp', import.meta.url).href,
 });
 
 const groups = [
@@ -45,7 +51,8 @@ const single = [...exact].filter(([name]) => /^[a-z]{5,}$/u.test(name));
 
 // Each vector is a compact cutout: no opaque white or colored background.
 const cuts = {
-  produce: '<path fill="#A8C681" d="M37 12c-8 0-16 6-17 13-3 9 7 15 14 10 7-5 8-16 3-23Z"/><path fill="#D47A57" d="M15 26c-7 1-10 8-7 15 3 6 8 8 14 7 5 3 11-1 14-6 4-8-3-16-10-16h-5Z"/><path fill="none" stroke="#575A41" d="M21 27c2-6 4-11 9-14m-6 10c1-2 4-4 9-5"/>',
+  produce: '<path fill="#A8C681" d="M45 12c0 17-5 31-20 31-8 0-12-4-12-10 0-13 16-19 32-21Z"/><path stroke="#52613D" stroke-width="2.6" d="M12 45c8-11 16-17 29-27m-17 15 9 1m-5-5 1-7"/>',
+  grocery: '<path fill="#F0E3CF" stroke="#856753" d="m15 12 19 1 14 15-20 19L9 28Z"/><circle cx="21" cy="21" r="3" stroke="#856753"/><path stroke="#856753" stroke-width="2" d="m18 29 10 10m-6-14 10 10m-6-14 10 10m-6-14 10 10"/>',
   dairy: '<path fill="#F2E6C9" d="m14 19 8-9h12l7 10v26H14Z"/><path fill="#C7DDEA" d="M14 25h27v11H14Z"/><path fill="none" stroke="#526976" d="M14 19h27m-19-9v9m12-9v9m-11 21h8"/>',
   protein: '<path fill="#D8916F" d="M13 35c0-9 8-22 15-22s15 13 15 22c0 8-6 12-15 12s-15-4-15-12Z"/><path fill="none" stroke="#FFF4E5" d="M20 32c0-3 2-7 4-9"/>',
   pantry: '<path fill="#DFBC7B" d="M15 12h26l-3 8 2 26H16l2-26Z"/><path fill="#F8ECD0" d="M19 27h18v10H19Z"/><path fill="none" stroke="#806B4F" d="M18 20h20m-14 12h8"/>',
@@ -152,13 +159,34 @@ const types = [
   ['coffee', 'pantry', /^(?:cafe(?:s)?)(?!\s+(?:con leche|listo|frio))(?:\b|$)/u],
   ['flour', 'pantry', /^harinas?(?:\b|$)/u]
 ];
+// Distinguish form and packaging before the broad category; keep the typed name unchanged.
+function concreteType(label) {
+  if (/^(?:bols(?:a|ita)s?\s+(?:de\s+)?(?:zip\s*(?:l[oa]ck?|top)|(?:con\s+)?cierre(?:\s+(?:zip|hermetico))?|(?:resellables?|reutilizables?|hermeticas?))\b|zip\s*l[oa]ck?\b)/u.test(label)
+    && !/\b(?:recipientes?|contenedores?|envases?|rollos?|maquinas?)\b/u.test(label)) return ['zip-bag', 'pantry'];
+
+  if (/^(?:zanahor(?:ia|ya)s?|zanorias?|zanahoria\s+mini)(?:\b|$)/u.test(label)
+    && !/\b(?:congelad[ao]s?|latas?|crema|rallada|ralladas|jugo)\b/u.test(label)) return ['carrot', 'produce'];
+
+  // Strip only explicit packaging language from the beginning, never e.g. "salsa para".
+  const potato = label.replace(/^(?:(?:bolsas?|paquetes?)\s+(?:de\s+)?)/u, '');
+  if (/^(?:(?:chips?|crisps?)\s+(?:de\s+)?(?:papa|patata)s?|(?:papitas|papas|patatas)\s+(?:(?:fritas?\s+)?(?:chips?|de paquete|de snack|onduladas?|en hojuelas?|en laminas?))|papitas\s+fritas)\b/u.test(potato)) return ['potato-chips','pantry'];
+  if (/^french fries\b/u.test(potato)) {
+    return /\b(?:frozen|congelad[ao]s?|para freir)\b/u.test(potato) ? ['frozen-fries','chilled'] : ['cooked-fries','pantry'];
+  }
+  if (/^(?:papas?|patatas?)\s+fritas?\s+(?:cocidas?|caseras?|servidas?|preparadas?)\b/u.test(potato)) return ['cooked-fries','pantry'];
+  if (/^(?:papas?|patatas?)\b/u.test(potato) && /\b(?:congelad[ao]s?|precocidas?|para freir|(?:ya\s+)?picadas?|en bastones?|cortadas?|fritas?)\b/u.test(potato)
+    && !/\b(?:hervidas?|horneadas?|guisadas?)\b/u.test(potato)) return ['frozen-fries','chilled'];
+  if (/^(?:papas?|patatas?)(?:\s+(?:crudas?|blancas?|amarillas?|rojas?))?$/u.test(potato)) return ['raw-potato','produce'];
+  return null;
+}
+
 function matchedType(name) {
   // A standalone short quantity is already removed. Ignore punctuation near words,
   // but don't interpret a URL, file path or markup as a product description.
   if (/[<>/\\]/u.test(name)) return null;
   const label = name.replace(/[^a-z0-9 ]+/gu, ' ').trim().replace(/\s+/gu, ' ');
   if (/\b(?:pintura|masilla|electrodos?|soldadura|zapatos?)\b/u.test(label)) return null;
-  return types.find(([, , rule]) => rule.test(label)) ?? null;
+  return concreteType(label) ?? types.find(([, , rule]) => rule.test(label)) ?? null;
 }
 
 function likelyCutout(name) {
@@ -187,5 +215,5 @@ export function productVisualFor(name, category = '') {
   if (inferredCategory !== 'grocery') {
     return { kind: 'approximate', key: inferredCategory, category: inferredCategory, src: categoryArt.get(inferredCategory) };
   }
-  return { kind: 'generic', key: 'bolsa', category: 'grocery', src: PHOTOS.bolsa };
+  return { kind: 'generic', key: 'grocery', category: 'grocery', src: categoryArt.get('grocery') };
 }
