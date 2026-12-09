@@ -5,6 +5,7 @@ import { Capacitor } from '@capacitor/core';
 import { syncWarning, readAndroidUpdate } from './user-notices.js';
 import { productVisualFor, visualReference, visualChoices } from './product-images.js';
 import { photoPreferences } from './photo-preferences.js';
+import { createCatalogAssistant } from './catalog-assistant.js';
 import { comparePaidPrices } from './price-comparison.js';
 import { createWorkspaceStore } from './store.js';
 import { validateWorkspaceBackup, backupSummary } from './backup.js';
@@ -17,6 +18,7 @@ import {
 
 const root = document.querySelector('#app');
 const photoPicks = photoPreferences(draftFlagStorage());
+const catalogAssistant = createCatalogAssistant();
 function photoUser() { return store.getUser()?.uid || (!store.isConfigured ? 'local' : ''); }
 const androidApk = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 let apkUpdate = { state: 'idle' };
@@ -137,7 +139,7 @@ function productCategoryForVisual(name, category = '') {
   return workspace.products.find(row => normalizeText(row.name) === normalized)?.category || '';
 }
 function currentProductVisual(name, category) {
-  return visualReference(photoPicks.get(photoUser(),name)) ?? productVisualFor(name,productCategoryForVisual(name,category));
+  return visualReference(photoPicks.get(photoUser(),name)) ?? catalogAssistant.analyze(name,productCategoryForVisual(name,category)).visual;
 }
 function productThumb(name, category = '', className = '') {
   const visual = currentProductVisual(name, category);
@@ -148,16 +150,13 @@ const aisles = [
   { id: 'cool', title: 'Refrigerados', image: 'Huevos' },
   { id: 'pantry', title: 'Despensa', image: 'Pan artesanal' },
   { id: 'cleaning', title: 'Limpieza', image: 'Detergente líquido' },
+  { id: 'drinks', title: 'Bebidas', image: 'Jugo' },
+  { id: 'care', title: 'Higiene', image: 'Pasta de dientes' },
+  { id: 'pets', title: 'Mascotas', image: 'Alimento para perro' },
   { id: 'other', title: 'Otros', image: '' }
 ];
 function aisleFor(row) {
-  const type = productVisualFor(row.name, row.category).category;
-  const declared = normalizeText(row.category);
-  if (/frut|verdur|vegetal|hortaliz/.test(declared)) return 'produce';
-  if (/refrig|congel|lacte|carn|proteina/.test(declared)) return 'cool';
-  if (/despensa|abarrote|grano|panader|conserv|salsa/.test(declared)) return 'pantry';
-  if (/limpieza|aseo del hogar/.test(declared)) return 'cleaning';
-  return ({ produce: 'produce', dairy: 'cool', protein: 'cool', chilled: 'cool', pantry: 'pantry', bakery: 'pantry', cleaning: 'cleaning' })[type] || 'other';
+  return catalogAssistant.analyze(row.name,row.category || '').aisle;
 }
 function sceneThumb(name, className) {
   return '<img class="cut ' + className + '" src="' + safe(productVisualFor(name).src) + '" alt="" width="190" height="190" decoding="async">';
@@ -235,7 +234,7 @@ function renderDashboard() {
   const counts = workspace.products.filter(row => row.active !== false).reduce((result, row) => {
     const key = aisleFor(row); result[key] = (result[key] || 0) + 1; return result;
   }, {});
-  const visible = aisles.filter(aisle => aisle.id !== 'other' || counts.other);
+  const visible = aisles.filter(aisle => ['produce','cool','pantry','cleaning'].includes(aisle.id) || counts[aisle.id]);
   return '<section class="b-editorial"><div><div class="b-kicker">TU MERCADO / ESTA SEMANA</div><h1>De la<br>estantería<br>a tu bolsa.</h1><p>Explora, añade y revisa lo que ya tienes en casa.</p><button class="btn btn-primary primary" data-action="open-aisle" data-aisle="all">Explorar productos ' + icon('arrow', 14) + '</button></div>' +
     sceneThumb('Banano', 'fruit-1') + sceneThumb('Naranja', 'fruit-2') + sceneThumb('Lechuga', 'fruit-3') + '</section>' +
     '<h2 class="b-section-title">Explora por pasillo</h2><div class="b-aisles">' + visible.map((aisle, i) => '<button class="shade' + (i % 4) + '" data-action="open-aisle" data-aisle="' + aisle.id + '">' + sceneThumb(aisle.image, '') + '<b>' + aisle.title + '</b><small>' + (counts[aisle.id] || 0) + ' producto' + (counts[aisle.id] === 1 ? '' : 's') + '</small></button>').join('') + '</div>' +
@@ -397,9 +396,9 @@ function renderMore() {
 }
 function renderCatalog() {
   const products = workspace.products.filter(row => row.active !== false);
-  const visible = products.filter(row => (aisleFilter === 'all' || aisleFor(row) === aisleFilter) && normalizeText(row.name + ' ' + (row.category || '')).includes(normalizeText(searchValue)));
+  const visible = products.filter(row => (aisleFilter === 'all' || aisleFor(row) === aisleFilter) && normalizeText(row.name + ' ' + (row.category || catalogAssistant.analyze(row.name,'').label)).includes(normalizeText(searchValue)));
   const rows = visible.map((row, i) =>
-    '<article class="catalog-row b-product shade' + (i % 4) + '">' + productThumb(row.name, row.category) + '<div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.category || 'Sin categoría') + ' · ' + safe(row.unit || 'unidad') + ' · ITBMS ' + (validTaxRate(row.taxRate) ? row.taxRate + '%' : 'sin clasificar') + '</small></div>' +
+    '<article class="catalog-row b-product shade' + (i % 4) + '">' + productThumb(row.name, row.category) + '<div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.category || catalogAssistant.analyze(row.name,'').label) + ' · ' + safe(row.unit || 'unidad') + ' · ITBMS ' + (validTaxRate(row.taxRate) ? row.taxRate + '%' : 'sin clasificar') + '</small></div>' +
     '<button class="btn btn-primary pill" data-action="catalog-list" data-id="' + safe(row.id) + '">+ A mi lista</button><div class="b-catalog-tools"><button class="btn btn-secondary btn-small" data-action="choose-product-picture" data-source="catalog" data-id="' + safe(row.id) + '" aria-label="Cambiar imagen de ' + safe(row.name) + '">' + icon('image', 16) + '</button><button class="btn btn-secondary btn-small" data-action="edit-product-tax" data-id="' + safe(row.id) + '">ITBMS</button><button class="icon-button danger-ghost" data-action="deactivate-product" data-id="' + safe(row.id) + '" aria-label="Desactivar ' + safe(row.name) + '">' + icon('close', 16) + '</button></div></article>'
   ).join('');
   const buttons = [{ id: 'all', title: 'Todos' }, ...aisles];
@@ -1382,6 +1381,7 @@ function handleSubmit(event) {
 const store = createWorkspaceStore({
   onChange: next => {
     workspace = normalizeWorkspace(next);
+    catalogAssistant.prepare(workspace.products);
     renderUnlessDraftEditing();
   },
   onDraftChange: next => {
@@ -1504,7 +1504,8 @@ root.addEventListener('input', event => {
       const category = productCategoryForVisual(name, form.querySelector('input[name="category"]')?.value);
       preview.hidden = !name;
       const imageKind = name ? currentProductVisual(name, category).kind : '';
-      preview.innerHTML = name ? productThumb(name, category) + '<small>' + ({ photo: 'Imagen automática de referencia', approximate: 'Imagen de referencia · producto similar', generic: 'Imagen genérica · producto sin identificar', chosen: 'Tu imagen guardada' }[imageKind]) + '</small>' : '';
+      const predicted = name && catalogAssistant.analyze(name,category);
+      preview.innerHTML = name ? productThumb(name, category) + '<small>' + ({ photo: 'Imagen automática de referencia', approximate: 'Imagen de referencia · producto similar', generic: 'Imagen genérica · producto sin identificar', chosen: 'Tu imagen guardada' }[imageKind]) + (!category && predicted.aisle!=='other' ? ' · ' + safe(predicted.label) : '') + '</small>' : '';
     }
   }
   if (event.target.closest('form[data-form="edit-saved-purchase"]')) {
@@ -1635,6 +1636,7 @@ if (androidApk) {
 render();
 store.initialize().then(result => {
   workspace = normalizeWorkspace(result.workspace);
+  catalogAssistant.prepare(workspace.products);
   authReady = true;
   render();
 }).catch(error => {

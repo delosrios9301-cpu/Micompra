@@ -30,6 +30,12 @@ const TYPE_PHOTOS = Object.freeze({
   'potato-chips': new URL('./assets/producto-potato-chips.webp', import.meta.url).href,
   'raw-potato': new URL('./assets/producto-raw-potato.webp', import.meta.url).href,
   'cooked-fries': new URL('./assets/producto-cooked-fries.webp', import.meta.url).href,
+  'apple': new URL('./assets/producto-apple.webp', import.meta.url).href,
+  'mandarin': new URL('./assets/producto-mandarin.webp', import.meta.url).href,
+  'onion': new URL('./assets/producto-onion.webp', import.meta.url).href,
+  'plantain': new URL('./assets/producto-plantain.webp', import.meta.url).href,
+  'cucumber': new URL('./assets/producto-cucumber.webp', import.meta.url).href,
+  'bell-pepper': new URL('./assets/producto-bell-pepper.webp', import.meta.url).href,
 });
 
 const groups = [
@@ -126,6 +132,7 @@ function fuzzySingle(name) {
 
 function categoryFor(name, category) {
   if (/^(?:congelado|congelada)s?\b|\scongelad[oa]s?(?:\b|$)/u.test(name)) return 'chilled';
+  if (/^(?:chips?|harina|vinagre|conservas?)\s+de\s+(?:platano|manzana|mandarina|cebolla|pepino|pimiento)s?\b|^(?:manzanas?|mandarinas?|cebollas?|platanos?|pepinos?|pimientos?)\s+.*\b(?:chips?|deshidratad[oa]s?|polvo|en lata)\b/u.test(name)) return 'pantry';
   return heads.find(([, head]) => head.test(name))?.[0] ?? explicitCategories.get(normalize(category)) ?? 'grocery';
 }
 
@@ -159,6 +166,24 @@ const types = [
   ['coffee', 'pantry', /^(?:cafe(?:s)?)(?!\s+(?:con leche|listo|frio))(?:\b|$)/u],
   ['flour', 'pantry', /^harinas?(?:\b|$)/u]
 ];
+// Fresh produce is separate from drinks, snacks, sauces and seasoning.
+const freshHeads = [
+  ['apple', /^manzanas?(?:\b|$)/u],
+  ['mandarin', /^(?:mandarinas?|mandarinn?a?s?|clementinas?|tangerinas?)(?:\b|$)/u],
+  ['onion', /^cebollas?(?:\b|$)/u],
+  ['plantain', /^(?:platanos?|platains?|plantains?)(?:\b|$)/u],
+  ['cucumber', /^pepinos?(?:\b|$)/u],
+  ['bell-pepper', /^(?:piment[oó]nes?|pimenton|pimientos?|aji dulce|ajies dulces)(?:\b|$)/u]
+];
+
+function freshType(label) {
+  if (/\b(?:chips?|harina|jugo|nectar|vinagre|polvo|deshidratad[oa]s?|congelad[oa]s?|salsas?|conservas?|en lata|rallad[oa]s?|frit[oa]s?|hornead[oa]s?)\b/u.test(label)) return null;
+  if (/^platano\s+(?:banana|banano|guineo)s?\b/u.test(label)) return ['banano','produce'];
+  const withoutPackage = label.replace(/^(?:bolsas?|paquetes?|bandejas?|mallas?)\s+de\s+/u,'');
+  const match = freshHeads.find(([, rule]) => rule.test(withoutPackage));
+  return match ? [match[0], 'produce'] : null;
+}
+
 // Distinguish form and packaging before the broad category; keep the typed name unchanged.
 function concreteType(label) {
   if (/^(?:bols(?:a|ita)s?\s+(?:de\s+)?(?:zip\s*(?:l[oa]ck?|top)|(?:con\s+)?cierre(?:\s+(?:zip|hermetico))?|(?:resellables?|reutilizables?|hermeticas?))\b|zip\s*l[oa]ck?\b)/u.test(label)
@@ -186,7 +211,7 @@ function matchedType(name) {
   if (/[<>/\\]/u.test(name)) return null;
   const label = name.replace(/[^a-z0-9 ]+/gu, ' ').trim().replace(/\s+/gu, ' ');
   if (/\b(?:pintura|masilla|electrodos?|soldadura|zapatos?)\b/u.test(label)) return null;
-  return concreteType(label) ?? types.find(([, , rule]) => rule.test(label)) ?? null;
+  return concreteType(label) ?? freshType(label) ?? types.find(([, , rule]) => rule.test(label)) ?? null;
 }
 
 function likelyCutout(name) {
@@ -202,7 +227,7 @@ export function productVisualFor(name, category = '') {
   const photo = exact.get(normalized) ?? exact.get(bare);
   if (photo) return { kind: 'photo', key: photo.key, category: photo.category, src: PHOTOS[photo.key] };
   const type = matchedType(bare);
-  if (type) return { kind: 'approximate', key: type[0], category: type[1], src: TYPE_PHOTOS[type[0]] ?? typeCutouts[type[0]] };
+  if (type) return { kind: 'approximate', key: type[0], category: type[1], src: TYPE_PHOTOS[type[0]] ?? typeCutouts[type[0]] ?? PHOTOS[type[0]] };
   const inferred = fuzzySingle(bare);
   if (inferred) {
     return { kind: 'approximate', key: inferred.key, category: inferred.category, src: PHOTOS[inferred.key] };
@@ -234,6 +259,12 @@ const referenceOptions = [
     ['potato-chips','pantry','potato','Chips de papa','papitas onduladas'],
     ['raw-potato','produce','potato','Papa cruda','patata amarilla'],
     ['cooked-fries','pantry','potato','Papas fritas cocidas','papas servidas french fries'],
+    ['apple','produce','produce','Manzana','manzanas manzana roja manzana verde gala'],
+    ['mandarin','produce','produce','Mandarina','mandarinas clementina tangerina'],
+    ['onion','produce','produce','Cebolla','cebolla blanca cebolla morada'],
+    ['plantain','produce','produce','Plátano de cocinar','plátano verde plátano maduro'],
+    ['cucumber','produce','produce','Pepino','pepinos'],
+    ['bell-pepper','produce','produce','Pimentón','pimiento ají dulce'],
     ['flour','pantry','flour','Harina','trigo pan'],
     ['coffee','pantry','coffee','Café','café molido'],
     ['shampoo','care','care','Champú','shampoo pelo'],
