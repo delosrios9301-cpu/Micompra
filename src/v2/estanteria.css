@@ -374,3 +374,85 @@
 .estanteria-app .apk-settings { margin:1rem 0; }
 .estanteria-app .apk-settings p { margin:.5rem 0; }
 @media(max-width:410px){ .estanteria-app .quiet-sync{max-width:72px;font-size:.64rem} }
+
+/* Estantería: distinguish places, records and household controls from products. */
+.estanteria-app :is(.mc-shop-mark,.mc-event-mark){
+  display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:13px;
+  color:#69425a;background:#f2e4eb
+}
+.estanteria-app .mc-shop-mark{background:#f3e4d1;color:#714a2a}
+.estanteria-app :is(.history-panel,.timeline-panel,.finance-table){margin-top:12px}
+.estanteria-app .mc-search{display:flex;width:100%;margin:0 0 10px;min-height:44px;color:var(--muted)}
+.estanteria-app .mc-search input{width:100%;min-width:0;background:transparent;font-size:14px}
+.estanteria-app .mc-filters{margin-bottom:12px}
+.estanteria-app .mc-day{margin:16px 0 5px;color:var(--brand-text);font-size:13px}
+.estanteria-app .mc-event{
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:10px;
+  padding:11px 0;border-top:1px solid var(--line)
+}
+.estanteria-app .mc-event strong{font-size:14px;color:var(--ink)}
+.estanteria-app .mc-event p{margin:3px 0 4px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.estanteria-app .mc-event :is(time,small){font-size:12px;color:var(--muted)}
+.estanteria-app .mc-event time{white-space:nowrap}
+.estanteria-app .mc-event-mark{width:38px;height:38px}
+.estanteria-app .history-panel .b-album{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.estanteria-app .history-panel .purchase-history-row,.estanteria-app .mc-store-row{
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:9px;align-items:center;
+  padding:12px;border:1px solid var(--line);border-radius:14px;background:#fffaf3
+}
+.estanteria-app .history-panel .purchase-history-row .entity-copy strong,.estanteria-app .mc-store-row .entity-copy strong{
+  white-space:normal;overflow-wrap:anywhere;font-size:14px
+}
+.estanteria-app .history-panel .purchase-history-row .entity-copy small,.estanteria-app .mc-store-row .entity-copy small{
+  line-height:1.4;font-size:12px;color:var(--muted)
+}
+.estanteria-app .history-panel .purchase-open-button{grid-column:2/-1;width:auto;justify-self:start;margin:0}
+.estanteria-app .mc-store-row+.mc-store-row{margin-top:8px}
+.estanteria-app .mc-store-row .status-chip{justify-self:start}
+.estanteria-app [data-view="finanzas"] .finance-summary-grid{grid-template-columns:1.45fr 1fr 1fr}
+.estanteria-app [data-view="finanzas"] .finance-highlight{
+  color:#fff;background:#6c264d;border-radius:16px;box-shadow:none
+}
+.estanteria-app [data-view="finanzas"] .finance-highlight>span,
+.estanteria-app [data-view="finanzas"] .finance-highlight>small{color:#fff1df}
+.estanteria-app [data-view="finanzas"] .finance-highlight>strong{font-size:clamp(31px,6vw,47px)}
+.estanteria-app [data-view="finanzas"] .finance-progress i{background:#ffd8a5}
+.estanteria-app .mc-money-split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:9px 0}
+.estanteria-app .mc-money-split>div{
+  min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;
+  column-gap:8px;row-gap:4px;padding:11px;border:1px solid var(--line);border-radius:14px;background:#fffaf3
+}
+.estanteria-app .mc-money-split strong{grid-column:2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.estanteria-app .mc-money-split span{font-size:13px;color:var(--muted)}
+.estanteria-app .mc-settings{display:grid;gap:9px;max-width:960px}
+.estanteria-app .mc-setting{border:1px solid var(--line);border-radius:14px;background:#fffaf3;min-width:0}
+.estanteria-app .mc-setting>summary{
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:11px;
+  padding:12px;list-style:none;cursor:pointer
+}
+.estanteria-app .mc-setting>summary::-webkit-details-marker{display:none}
+.estanteria-app .mc-setting>summary small{display:block;color:var(--muted);font-size:13px;margin-top:3px}
+.estanteria-app .mc-setting[open]>summary>.icon:last-child{transform:rotate(90deg)}
+.estanteria-app .mc-setting-body{display:grid;gap:8px;padding:0 9px 9px}
+.estanteria-app .mc-advanced .mc-event-mark{color:#835433;background:#f7eada}
+.estanteria-app .mc-version{color:var(--muted);font-size:12px;margin:2px 0 6px}
+@media(max-width:650px){
+ .estanteria-app .history-panel .b-album{grid-template-columns:minmax(0,1fr)}
+ .estanteria-app [data-view="finanzas"] .finance-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .estanteria-app [data-view="finanzas"] :is(.finance-highlight,.finance-number){min-height:unset}
+}
+@media(max-width:360px){
+ .estanteria-app :is(.history-panel .purchase-history-row,.mc-store-row){grid-template-columns:auto minmax(0,1fr)}
+ .estanteria-app .history-panel .purchase-total{grid-column:2;justify-self:start;margin-left:0}
+ .estanteria-app .mc-store-row>button{grid-column:2;justify-self:start}
+}
+.estanteria-app .mc-photo-current{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;margin:10px 0;padding:8px 0}
+.estanteria-app .mc-photo-current small{display:block;color:var(--muted);margin-top:2px;font-size:12px}
+.estanteria-app .mc-photo-current img,.estanteria-app .mc-photo-option img{object-fit:contain}
+.estanteria-app .mc-photo-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.estanteria-app .mc-photo-option{display:grid;justify-items:center;align-content:start;gap:4px;border:1px solid var(--line);border-radius:12px;background:#fffaf3;color:var(--brand-text);padding:7px 4px;text-align:center;font-size:12px;min-height:80px}
+.estanteria-app .mc-photo-option[aria-pressed="true"]{outline:2px solid #86496b;outline-offset:-2px;background:#f5e6ed}
+.estanteria-app .mc-photo-option[hidden],.estanteria-app .mc-photo-none[hidden]{display:none}
+.estanteria-app .mc-photo-none{color:var(--muted);font-size:13px}
+.estanteria-app .b-catalog-tools{flex-wrap:wrap}
+@media(max-width:360px){.estanteria-app .mc-photo-current{grid-template-columns:auto minmax(0,1fr)}.estanteria-app .mc-photo-current button{grid-column:2;justify-self:start}}

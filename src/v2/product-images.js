@@ -217,3 +217,42 @@ export function productVisualFor(name, category = '') {
   }
   return { kind: 'generic', key: 'grocery', category: 'grocery', src: categoryArt.get('grocery') };
 }
+
+// Manual choices are references from the built-in image catalog only.
+const referenceOptions = [
+  ...groups.map(([key,category,aliases]) => ({key,category,family:key,label:aliases[0],terms:aliases.join(' '),src:PHOTOS[key]})),
+  ...[
+    ['fettuccine','pantry','pasta','Fetuccini','tallarines planos'],
+    ['spaghetti','pantry','pasta','Espagueti','spaghetti fideos'],
+    ['pasta','pantry','pasta','Pasta corta','penne coditos'],
+    ['toothpaste','care','care','Pasta de dientes','crema dental dentífrico'],
+    ['tomato-paste','pantry','preserve','Pasta de tomate','puré concentrado'],
+    ['oil','pantry','oil','Aceite','oliva vegetal'],
+    ['zip-bag','pantry','container','Bolsa con cierre','ziplock ziploc resellable'],
+    ['carrot','produce','produce','Zanahoria','zanahorias'],
+    ['frozen-fries','chilled','potato','Papas congeladas para freír','papas fritas bastones bolsa'],
+    ['potato-chips','pantry','potato','Chips de papa','papitas onduladas'],
+    ['raw-potato','produce','potato','Papa cruda','patata amarilla'],
+    ['cooked-fries','pantry','potato','Papas fritas cocidas','papas servidas french fries'],
+    ['flour','pantry','flour','Harina','trigo pan'],
+    ['coffee','pantry','coffee','Café','café molido'],
+    ['shampoo','care','care','Champú','shampoo pelo'],
+    ['bleach','cleaning','cleaning','Cloro','lejía blanqueador']
+  ].map(([key,category,family,label,terms]) => ({key,category,family,label,terms,src:TYPE_PHOTOS[key] ?? typeCutouts[key]}))
+];
+const referenceByKey = new Map(referenceOptions.map(row => [row.key,row]));
+
+export function visualReference(key) {
+  const row = referenceByKey.get(key);
+  return row ? {...row,kind:'chosen'} : null;
+}
+
+export function visualChoices(name, category = '') {
+  const auto=productVisualFor(name,category);
+  const family=referenceByKey.get(auto.key)?.family;
+  const tokens=candidates(name).bare.match(/[a-z]{4,}/gu) ?? [];
+  const score=row => (row.key===auto.key ? 100 : 0) + (family && row.family===family ? 35 : 0)
+    + (row.category===auto.category ? 8 : 0)
+    + tokens.reduce((n,token)=>n+((normalize(row.label+' '+row.terms).split(' ')).some(word=>word===token) ? 4 : 0),0);
+  return referenceOptions.slice().sort((a,b)=>score(b)-score(a) || a.label.localeCompare(b.label,'es')).map(row=>({...row}));
+}
