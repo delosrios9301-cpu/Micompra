@@ -3,8 +3,9 @@ import './styles.css';
 import './estanteria.css';
 import { Capacitor } from '@capacitor/core';
 import { syncWarning, readAndroidUpdate } from './user-notices.js';
-import { productVisualFor, visualReference, visualChoices } from './product-images.js';
+import { productVisualFor, visualReference, visualChoices, imageLibrary, imageLibrarySections } from './product-images.js';
 import { photoPreferences } from './photo-preferences.js';
+import { createCatalogAssistant } from './catalog-assistant.js';
 import { comparePaidPrices } from './price-comparison.js';
 import { createWorkspaceStore } from './store.js';
 import { validateWorkspaceBackup, backupSummary } from './backup.js';
@@ -17,6 +18,7 @@ import {
 
 const root = document.querySelector('#app');
 const photoPicks = photoPreferences(draftFlagStorage());
+const catalogAssistant = createCatalogAssistant();
 function photoUser() { return store.getUser()?.uid || (!store.isConfigured ? 'local' : ''); }
 const androidApk = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 let apkUpdate = { state: 'idle' };
@@ -88,6 +90,7 @@ function renderUnlessDraftEditing() {
 let toastTimer = null;
 let searchValue = '';
 let aisleFilter = 'all';
+let galleryCategory = '';
 let planningFilter = 'all';
 let inventoryFilter = 'all';
 let activityModule = '';
@@ -137,7 +140,7 @@ function productCategoryForVisual(name, category = '') {
   return workspace.products.find(row => normalizeText(row.name) === normalized)?.category || '';
 }
 function currentProductVisual(name, category) {
-  return visualReference(photoPicks.get(photoUser(),name)) ?? productVisualFor(name,productCategoryForVisual(name,category));
+  return visualReference(photoPicks.get(photoUser(),name)) ?? catalogAssistant.analyze(name,productCategoryForVisual(name,category)).visual;
 }
 function productThumb(name, category = '', className = '') {
   const visual = currentProductVisual(name, category);
@@ -148,16 +151,13 @@ const aisles = [
   { id: 'cool', title: 'Refrigerados', image: 'Huevos' },
   { id: 'pantry', title: 'Despensa', image: 'Pan artesanal' },
   { id: 'cleaning', title: 'Limpieza', image: 'Detergente líquido' },
+  { id: 'drinks', title: 'Bebidas', image: 'Jugo' },
+  { id: 'care', title: 'Higiene', image: 'Pasta de dientes' },
+  { id: 'pets', title: 'Mascotas', image: 'Alimento para perro' },
   { id: 'other', title: 'Otros', image: '' }
 ];
 function aisleFor(row) {
-  const type = productVisualFor(row.name, row.category).category;
-  const declared = normalizeText(row.category);
-  if (/frut|verdur|vegetal|hortaliz/.test(declared)) return 'produce';
-  if (/refrig|congel|lacte|carn|proteina/.test(declared)) return 'cool';
-  if (/despensa|abarrote|grano|panader|conserv|salsa/.test(declared)) return 'pantry';
-  if (/limpieza|aseo del hogar/.test(declared)) return 'cleaning';
-  return ({ produce: 'produce', dairy: 'cool', protein: 'cool', chilled: 'cool', pantry: 'pantry', bakery: 'pantry', cleaning: 'cleaning' })[type] || 'other';
+  return catalogAssistant.analyze(row.name,row.category || '').aisle;
 }
 function sceneThumb(name, className) {
   return '<img class="cut ' + className + '" src="' + safe(productVisualFor(name).src) + '" alt="" width="190" height="190" decoding="async">';
@@ -235,7 +235,7 @@ function renderDashboard() {
   const counts = workspace.products.filter(row => row.active !== false).reduce((result, row) => {
     const key = aisleFor(row); result[key] = (result[key] || 0) + 1; return result;
   }, {});
-  const visible = aisles.filter(aisle => aisle.id !== 'other' || counts.other);
+  const visible = aisles.filter(aisle => ['produce','cool','pantry','cleaning'].includes(aisle.id) || counts[aisle.id]);
   return '<section class="b-editorial"><div><div class="b-kicker">TU MERCADO / ESTA SEMANA</div><h1>De la<br>estantería<br>a tu bolsa.</h1><p>Explora, añade y revisa lo que ya tienes en casa.</p><button class="btn btn-primary primary" data-action="open-aisle" data-aisle="all">Explorar productos ' + icon('arrow', 14) + '</button></div>' +
     sceneThumb('Banano', 'fruit-1') + sceneThumb('Naranja', 'fruit-2') + sceneThumb('Lechuga', 'fruit-3') + '</section>' +
     '<h2 class="b-section-title">Explora por pasillo</h2><div class="b-aisles">' + visible.map((aisle, i) => '<button class="shade' + (i % 4) + '" data-action="open-aisle" data-aisle="' + aisle.id + '">' + sceneThumb(aisle.image, '') + '<b>' + aisle.title + '</b><small>' + (counts[aisle.id] || 0) + ' producto' + (counts[aisle.id] === 1 ? '' : 's') + '</small></button>').join('') + '</div>' +
@@ -387,6 +387,7 @@ function renderMore() {
     { id: 'historial', title: 'Historial de compras', text: 'Tickets, compras y comprobantes.', icon: 'cart' },
     { id: 'actividad', title: 'Actividad', text: 'Movimientos y cambios del hogar.', icon: 'clock' },
     { id: 'catalogo', title: 'Catálogo de productos', text: 'Organiza productos, categorías y unidades.', icon: 'grid' },
+    { id: 'imagenes', title: 'Imágenes de productos', text: 'Explora las referencias que usa el asistente.', icon: 'image' },
     { id: 'establecimientos', title: 'Establecimientos', text: 'Administra los lugares donde compras.', icon: 'store' },
     { id: 'reportes', title: 'Reportes', text: 'Descarga resúmenes y respaldos.', icon: 'chart' },
     { id: 'configuracion', title: 'Configuración', text: 'Cuenta, moneda y preferencias.', icon: 'settings' }
@@ -395,15 +396,23 @@ function renderMore() {
     '<div class="b-brief"><button class="btn btn-secondary pill" data-action="open-auth">Mi cuenta</button></div><div data-apk-settings>' + apkSettings() + '</div>' +
     '<div class="tools-grid">' + links.map(row => '<button class="tool-card" data-action="navigate" data-view="' + row.id + '"><span class="tool-icon">' + icon(row.icon, 22) + '</span><strong>' + row.title + '</strong><small>' + row.text + '</small><span class="tool-arrow">' + icon('arrow', 16) + '</span></button>').join('') + '</div>';
 }
+function renderImageLibrary() {
+  const images=imageLibrary(searchValue,galleryCategory);
+  return sectionHeading('REFERENCIAS DE ESTANTERÍA', 'Imágenes de productos', 'Son las imágenes que usa Mi Compra para reconocer productos. Son de referencia, no de una marca específica.', null, '') +
+    '<section class="surface-panel inventory-panel mc-image-library"><div class="panel-heading"><div><span class="eyebrow">BIBLIOTECA AUTOMÁTICA</span><h3>' + images.length + ' imágenes</h3></div><button class="btn btn-secondary btn-small" data-action="navigate" data-view="catalogo">Ir al catálogo</button></div><div class="mc-image-filters"><label class="search-field mc-search">' + icon('search',18) + '<input type="search" id="gallery-search" placeholder="Ej. salmón o papel" aria-label="Buscar imágenes de productos" value="' + safe(searchValue) + '"></label><label class="field"><span>Tipo de producto</span><select id="gallery-category"><option value="">Todos los tipos</option>' +
+    imageLibrarySections().map(([key,label])=>'<option value="' + safe(key) + '"' + (key===galleryCategory?' selected':'') + '>' + safe(label) + '</option>').join('') + '</select></label></div>' +
+    (images.length ? '<div class="mc-image-gallery">' + images.map(row=>'<article><img src="' + safe(row.src) + '" alt="" width="64" height="64" loading="lazy" decoding="async"><strong>' + safe(row.label.charAt(0).toUpperCase() + row.label.slice(1)) + '</strong><small>' + safe(row.section) + '</small></article>').join('') + '</div>' : '<p class="panel-empty">No hay una referencia con esa búsqueda. Prueba con otro nombre o tipo.</p>') + '</section>';
+}
 function renderCatalog() {
   const products = workspace.products.filter(row => row.active !== false);
-  const visible = products.filter(row => (aisleFilter === 'all' || aisleFor(row) === aisleFilter) && normalizeText(row.name + ' ' + (row.category || '')).includes(normalizeText(searchValue)));
+  const visible = products.filter(row => (aisleFilter === 'all' || aisleFor(row) === aisleFilter) && normalizeText(row.name + ' ' + (row.category || catalogAssistant.analyze(row.name,'').label)).includes(normalizeText(searchValue)));
   const rows = visible.map((row, i) =>
-    '<article class="catalog-row b-product shade' + (i % 4) + '">' + productThumb(row.name, row.category) + '<div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.category || 'Sin categoría') + ' · ' + safe(row.unit || 'unidad') + ' · ITBMS ' + (validTaxRate(row.taxRate) ? row.taxRate + '%' : 'sin clasificar') + '</small></div>' +
+    '<article class="catalog-row b-product shade' + (i % 4) + '">' + productThumb(row.name, row.category) + '<div class="entity-copy"><strong>' + safe(row.name) + '</strong><small>' + safe(row.category || catalogAssistant.analyze(row.name,'').label) + ' · ' + safe(row.unit || 'unidad') + ' · ITBMS ' + (validTaxRate(row.taxRate) ? row.taxRate + '%' : 'sin clasificar') + '</small></div>' +
     '<button class="btn btn-primary pill" data-action="catalog-list" data-id="' + safe(row.id) + '">+ A mi lista</button><div class="b-catalog-tools"><button class="btn btn-secondary btn-small" data-action="choose-product-picture" data-source="catalog" data-id="' + safe(row.id) + '" aria-label="Cambiar imagen de ' + safe(row.name) + '">' + icon('image', 16) + '</button><button class="btn btn-secondary btn-small" data-action="edit-product-tax" data-id="' + safe(row.id) + '">ITBMS</button><button class="icon-button danger-ghost" data-action="deactivate-product" data-id="' + safe(row.id) + '" aria-label="Desactivar ' + safe(row.name) + '">' + icon('close', 16) + '</button></div></article>'
   ).join('');
   const buttons = [{ id: 'all', title: 'Todos' }, ...aisles];
   return sectionHeading('MI COMPRA / EXPLORAR', 'Pasillos', 'Elige un pasillo, encuentra tus productos y añádelos a tu lista.', 'new-product', 'Nuevo producto') +
+    '<button class="btn btn-secondary btn-small mc-gallery-shortcut" data-action="navigate" data-view="imagenes">' + icon('image',17) + ' Imágenes de productos</button>' +
     '<div class="b-filters" role="group" aria-label="Pasillos">' + buttons.map(item => '<button type="button" class="pill ' + (aisleFilter === item.id ? 'selected' : '') + '" data-action="filter-aisle" data-aisle="' + item.id + '" aria-pressed="' + (aisleFilter === item.id) + '">' + item.title + '</button>').join('') + '</div>' +
     '<section class="surface-panel inventory-panel"><div class="panel-heading"><div><span class="eyebrow">PRODUCTOS ACTIVOS</span><h3>' + visible.length + ' productos</h3></div><label class="search-field">' + icon('search', 16) + '<input aria-label="Buscar en el catálogo" id="catalog-search" type="search" value="' + safe(searchValue) + '" placeholder="Buscar"></label></div>' +
     (rows ? '<div class="b-shelf">' + rows + '</div>' : products.length ? '<p class="panel-empty">No hay productos en este pasillo con ese filtro.</p>' : emptyState('Catálogo vacío', 'Añade tus productos para reutilizarlos en listas y compras.', 'new-product', 'Crear producto')) + '</section>';
@@ -522,6 +531,7 @@ function viewContent() {
     case 'actividad': return renderActivity();
     case 'mas': return renderMore();
     case 'catalogo': return renderCatalog();
+    case 'imagenes': return renderImageLibrary();
     case 'establecimientos': return renderStores();
     case 'reportes': return renderReports();
     case 'configuracion': return renderSettings();
@@ -1382,6 +1392,7 @@ function handleSubmit(event) {
 const store = createWorkspaceStore({
   onChange: next => {
     workspace = normalizeWorkspace(next);
+    catalogAssistant.prepare(workspace.products);
     renderUnlessDraftEditing();
   },
   onDraftChange: next => {
@@ -1504,7 +1515,8 @@ root.addEventListener('input', event => {
       const category = productCategoryForVisual(name, form.querySelector('input[name="category"]')?.value);
       preview.hidden = !name;
       const imageKind = name ? currentProductVisual(name, category).kind : '';
-      preview.innerHTML = name ? productThumb(name, category) + '<small>' + ({ photo: 'Imagen automática de referencia', approximate: 'Imagen de referencia · producto similar', generic: 'Imagen genérica · producto sin identificar', chosen: 'Tu imagen guardada' }[imageKind]) + '</small>' : '';
+      const predicted = name && catalogAssistant.analyze(name,category);
+      preview.innerHTML = name ? productThumb(name, category) + '<small>' + ({ photo: 'Imagen automática de referencia', approximate: 'Imagen de referencia · producto similar', generic: 'Imagen genérica · producto sin identificar', chosen: 'Tu imagen guardada' }[imageKind]) + (!category && predicted.aisle!=='other' ? ' · ' + safe(predicted.label) : '') + '</small>' : '';
     }
   }
   if (event.target.closest('form[data-form="edit-saved-purchase"]')) {
@@ -1542,7 +1554,7 @@ root.addEventListener('input', event => {
     return;
   }
   const id = event.target.id;
-  if (['inventory-search', 'catalog-search', 'activity-search', 'history-search'].includes(id)) {
+  if (['inventory-search', 'catalog-search', 'activity-search', 'history-search', 'gallery-search'].includes(id)) {
     const position = event.target.selectionStart;
     searchValue = event.target.value;
     const active = id;
@@ -1552,6 +1564,7 @@ root.addEventListener('input', event => {
   }
 });
 root.addEventListener('change', event => {
+  if (event.target.id === 'gallery-category') { galleryCategory = event.target.value; render(); document.getElementById('gallery-category')?.focus(); return; }
   if (event.target.id === 'purchase-paid' || event.target.id === 'purchase-to-inventory') {
     const field = event.target.id === 'purchase-paid' ? 'paid' : 'addInventory';
     writeDraftFlags(draftFlagStorage(), purchaseDraftFlagKey(), { ...readPurchaseDraftFlags(), [field]: event.target.checked }, draftFlagMemory);
@@ -1635,6 +1648,7 @@ if (androidApk) {
 render();
 store.initialize().then(result => {
   workspace = normalizeWorkspace(result.workspace);
+  catalogAssistant.prepare(workspace.products);
   authReady = true;
   render();
 }).catch(error => {
