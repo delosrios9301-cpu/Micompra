@@ -1,38 +1,154 @@
-// Reference photos cut from Mi Compra's own generated design sheet.
-// Keep the aliases exact and visual-only: matching must never merge records,
-// change an item's name or use it as an outbound search or URL.
-const entries = [
-  [new URL('./assets/producto-naranja.webp', import.meta.url).href,
-    ['naranja', 'naranjas', 'naranja dulce', 'naranjas dulces']],
-  [new URL('./assets/producto-tomate.webp', import.meta.url).href,
-    ['tomate', 'tomates', 'tomate rojo', 'tomates rojos', 'tomate cherry', 'tomates cherry']],
-  [new URL('./assets/producto-lechuga.webp', import.meta.url).href,
-    ['lechuga', 'lechugas', 'lechuga verde', 'lechugas verdes', 'lechuga romana', 'lechugas romanas']],
-  [new URL('./assets/producto-leche.webp', import.meta.url).href,
-    ['leche', 'leche de vaca', 'leche entera', 'leche semidescremada', 'leche descremada', 'leche deslactosada']],
-  [new URL('./assets/producto-huevos.webp', import.meta.url).href,
-    ['huevo', 'huevos', 'huevo de gallina', 'huevos de gallina', 'huevo de granja', 'huevos de granja']],
-  [new URL('./assets/producto-arroz.webp', import.meta.url).href,
-    ['arroz', 'arroz blanco', 'arroz grano largo', 'arroz de grano largo']]
+// Enrichment is visual only. Do not use an alias, category or typo match as a product ID.
+const PHOTOS = Object.freeze({
+  naranja: new URL('./assets/producto-naranja.webp', import.meta.url).href,
+  tomate: new URL('./assets/producto-tomate.webp', import.meta.url).href,
+  lechuga: new URL('./assets/producto-lechuga.webp', import.meta.url).href,
+  leche: new URL('./assets/producto-leche.webp', import.meta.url).href,
+  huevos: new URL('./assets/producto-huevos.webp', import.meta.url).href,
+  arroz: new URL('./assets/producto-arroz.webp', import.meta.url).href,
+  banano: new URL('./assets/producto-banano.webp', import.meta.url).href,
+  jugo: new URL('./assets/producto-jugo.webp', import.meta.url).href,
+  pan: new URL('./assets/producto-pan.webp', import.meta.url).href,
+  jabon: new URL('./assets/producto-jabon.webp', import.meta.url).href,
+  detergente: new URL('./assets/producto-detergente.webp', import.meta.url).href,
+  bolsa: new URL('./assets/producto-bolsa.webp', import.meta.url).href
+});
+
+const groups = [
+  ['naranja', 'produce', ['naranja', 'naranjas', 'naranja dulce', 'naranjas dulces', 'naranja valencia']],
+  ['tomate', 'produce', ['tomate', 'tomates', 'tomate rojo', 'tomates rojos', 'tomate cherry', 'tomates cherry', 'tomate pera']],
+  ['lechuga', 'produce', ['lechuga', 'lechugas', 'lechuga verde', 'lechugas verdes', 'lechuga romana', 'lechugas romanas']],
+  ['leche', 'dairy', ['leche', 'leche entera', 'leche de vaca', 'leche descremada', 'leche semidescremada', 'leche deslactosada']],
+  ['huevos', 'protein', ['huevo', 'huevos', 'huevo de gallina', 'huevos de gallina', 'huevos de granja']],
+  ['arroz', 'pantry', ['arroz', 'arroz blanco', 'arroz grano largo', 'arroz de grano largo']],
+  ['banano', 'produce', ['banano', 'bananos', 'banana', 'bananas', 'guineo', 'guineos']],
+  ['jugo', 'drinks', ['jugo', 'jugos', 'zumo', 'zumos']],
+  ['pan', 'bakery', ['pan', 'panes', 'pan blanco', 'pan de molde', 'pan de barra']],
+  ['jabon', 'care', ['jabon', 'jabones', 'jabon en barra', 'jabon de tocador']],
+  ['detergente', 'cleaning', ['detergente', 'detergentes', 'detergente para ropa']]
 ];
 
-const imageByAlias = new Map(entries.flatMap(([url, aliases]) =>
-  aliases.map(alias => [alias, url])
-));
+const exact = new Map(groups.flatMap(([key, category, names]) => names.map(name => [name, { key, category }])));
+const single = [...exact].filter(([name]) => /^[a-z]{5,}$/u.test(name));
 
-// Common explicit packaging quantities, not free-form substring matches.
-// Examples: "2 tomates", "500 g de tomate", "tomate 500 g".
-const quantity = String.raw`\d+(?:[.,]\d+)?`;
+// Each vector is a compact cutout: no opaque white or colored background.
+const cuts = {
+  produce: '<path fill="#A8C681" d="M37 12c-8 0-16 6-17 13-3 9 7 15 14 10 7-5 8-16 3-23Z"/><path fill="#D47A57" d="M15 26c-7 1-10 8-7 15 3 6 8 8 14 7 5 3 11-1 14-6 4-8-3-16-10-16h-5Z"/><path fill="none" stroke="#575A41" d="M21 27c2-6 4-11 9-14m-6 10c1-2 4-4 9-5"/>',
+  dairy: '<path fill="#F2E6C9" d="m14 19 8-9h12l7 10v26H14Z"/><path fill="#C7DDEA" d="M14 25h27v11H14Z"/><path fill="none" stroke="#526976" d="M14 19h27m-19-9v9m12-9v9m-11 21h8"/>',
+  protein: '<path fill="#D8916F" d="M13 35c0-9 8-22 15-22s15 13 15 22c0 8-6 12-15 12s-15-4-15-12Z"/><path fill="none" stroke="#FFF4E5" d="M20 32c0-3 2-7 4-9"/>',
+  pantry: '<path fill="#DFBC7B" d="M15 12h26l-3 8 2 26H16l2-26Z"/><path fill="#F8ECD0" d="M19 27h18v10H19Z"/><path fill="none" stroke="#806B4F" d="M18 20h20m-14 12h8"/>',
+  drinks: '<path fill="#C8DCE7" d="M23 10h10v9c0 3 7 5 7 10v17H16V29c0-5 7-7 7-10Z"/><path fill="#849CB6" d="M23 9h10v5H23Z"/><path fill="#8BA9B6" d="M16 31h24v8H16Z"/>',
+  bakery: '<path fill="#DFAB6E" d="M10 31c0-11 11-17 19-17s18 6 18 17c0 8-7 13-18 13S10 39 10 31Z"/><path fill="none" stroke="#9F7040" d="m24 20-4 6m12-6-4 6m12-4-4 6"/>',
+  chilled: '<path fill="#BACDDA" d="m10 21 18-9 18 9v17l-18 9-18-9Z"/><path fill="none" stroke="#4F758C" d="M28 12v35M10 21l36 17M46 21 10 38m18-18-4-3m4 3 4-3m-4 23-4 3m4-3 4 3"/>',
+  cleaning: '<path fill="#9FC1AD" d="M21 22h14l6 10v15H15V32Z"/><path fill="#587D73" d="M18 12h22v5H24v6h-6Z"/><path fill="none" stroke="#53706B" d="M39 14h7m-3 6 4 2M20 34h16"/>',
+  care: '<path fill="#CAB7CB" d="M20 18h16v26H20Z"/><path fill="#9C809D" d="M21 11h14v8H21Z"/><path fill="#EDDDEB" d="M20 27h16v7H20Z"/>',
+  pets: '<path fill="#AE9770" d="M12 37c0-5 7-12 16-12s16 7 16 12c0 6-9 9-16 6-7 3-16 0-16-6Z"/><path fill="#AE9770" d="M12 21c-1-4 2-7 5-6 4 1 5 4 4 7-1 4-8 3-9-1Zm23 1c-1-3 0-6 4-7 3-1 6 2 5 6-1 4-8 5-9 1ZM22 16c0-4 2-7 6-7s6 3 6 7-3 6-6 6-6-2-6-6Z"/>'
+};
+
+const categoryArt = new Map(Object.entries(cuts).map(([key, cut]) => [
+  key,
+  'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8">' + cut + '</svg>')
+]));
+
+const explicitCategories = new Map([
+  ['fruta', 'produce'], ['frutas', 'produce'], ['vegetales', 'produce'], ['verduras', 'produce'], ['hortalizas', 'produce'], ['frutas y verduras', 'produce'],
+  ['lacteo', 'dairy'], ['lacteos', 'dairy'], ['leche y lacteos', 'dairy'], ['carnes', 'protein'], ['carnes y pescados', 'protein'], ['pollo y huevos', 'protein'],
+  ['despensa', 'pantry'], ['abarrotes', 'pantry'], ['granos', 'pantry'], ['conservas', 'pantry'], ['salsas y condimentos', 'pantry'],
+  ['bebida', 'drinks'], ['bebidas', 'drinks'], ['jugos', 'drinks'], ['panaderia', 'bakery'], ['reposteria', 'bakery'],
+  ['congelados', 'chilled'], ['limpieza', 'cleaning'], ['aseo del hogar', 'cleaning'],
+  ['higiene', 'care'], ['cuidado personal', 'care'], ['mascotas', 'pets']
+]);
+
+// Rules start at a product type, never a middle ingredient or arbitrary substring.
+const heads = [
+  ['pets', /^(?:croquetas(?: de| para)?|(?:alimento|comida) para (?:perro|gato|mascota)s?)(?:\b|$)/u],
+  ['care', /^(?:pasta dental|crema dental|champu|shampoo|acondicionador|desodorante|protector solar|enjuague bucal|jabon de manos|jabon corporal|cepillo de dientes)(?:\b|$)/u],
+  ['cleaning', /^(?:jabon(?: liquido)?|detergentes?|lavaplatos|suavizantes?|cloro|lejia|desinfectantes?|limpiadores?|esponjas?|bolsas de basura)(?:\b|$)/u],
+  ['drinks', /^(?:jugos?|zumos?|nectar|bebidas?|gaseosas?|refrescos?|agua|sodas?|te(?: helado)?|cerveza|vino)(?:\b|$)/u],
+  ['pantry', /^(?:salsas?|pasta de tomate|pure de tomate|tomates? en lata|atun en lata|conservas?|mermeladas?|aderezos?|vinagre|aceite|harina|arroz|pastas?|cereales?|avena|sal|azucar|lentejas?|frijoles?|porotos?|garbanzos?)(?:\b|$)/u],
+  ['dairy', /^(?:leche|yogures?|yogurtes?|yogurts?|quesos?|mantequilla|crema de leche)(?:\b|$)/u],
+  ['protein', /^(?:huevos?|carne|pollo|pescado|filete|cerdo|res|pavo|pescados?|atun|salmon|camaron|camarones|tofu)(?:\b|$)/u],
+  ['bakery', /^(?:pan(?:es)?|baguettes?|tortillas?|galletas?|croissants?|bollos?|panecillos?)(?:\b|$)/u],
+  ['produce', /^(?:naranjas?|tomates?|lechugas?|manzanas?|peras?|pinas?|guineos?|bananas?|platanos?|cebollas?|papas?|zanahorias?|verduras|frutas|pepinos?|aguacates?|pimentones?|brocoli|ajos?|yucas?|limones?|mandarinas?|mangos?)(?:\b|$)/u]
+];
+
+const amount = '\\d+(?:[.,]\\d+)?';
 const unit = '(?:kg|g|gr|lb|oz|ml|l|lt|litros?|libras?|kilos?|kilogramos?|gramos?|unidad(?:es)?|uds?\\.?)';
-const initialQuantity = new RegExp('^' + quantity + '(?:\\s*' + unit + '\\s+(?:de\\s+)?|\\s+)(?=\\p{L})', 'u');
-const finalQuantity = new RegExp('\\s+' + quantity + '\\s*' + unit + '$', 'u');
+const leading = new RegExp('^' + amount + '(?:\\s*' + unit + '\\s+(?:de\\s+)?|\\s+)(?=\\p{L})', 'u');
+const trailing = new RegExp('[, ]+' + amount + '\\s*' + unit + '$', 'u');
 
+function normalize(value) {
+  if (typeof value !== 'string' || value.length > 200) return '';
+  return value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')
+    .replace(/[-\u2010-\u2015]+/gu, ' ').trim().replace(/\s+/gu, ' ');
+}
+
+function oneEdit(a, b) {
+  if (Math.abs(a.length - b.length) > 1 || a === b) return false;
+  if (a.length === b.length) {
+    const mismatch = [...a].map((letter, i) => letter === b[i] ? -1 : i).filter(i => i !== -1);
+    return mismatch.length === 1 || (mismatch.length === 2 && mismatch[1] === mismatch[0] + 1 &&
+      a[mismatch[0]] === b[mismatch[1]] && a[mismatch[1]] === b[mismatch[0]]);
+  }
+  const [longer, shorter] = a.length > b.length ? [a, b] : [b, a];
+  let i = 0;
+  while (i < shorter.length && longer[i] === shorter[i]) i++;
+  return longer.slice(i + 1) === shorter.slice(i);
+}
+
+function fuzzySingle(name) {
+  if (!/^[a-z]{5,}$/u.test(name)) return null;
+  // Common conflicting whole words one edit away from a catalog entry.
+  if (['fleche', 'lecho', 'leches', 'tomas', 'hueco', 'huecos', 'nuevo', 'nuevos', 'juego', 'juegos'].includes(name)) return null;
+  const candidates = new Map();
+  for (const [alias, entry] of single) if (oneEdit(name, alias)) candidates.set(entry.key, entry);
+  return candidates.size === 1 ? candidates.values().next().value : null;
+}
+
+function categoryFor(name, category) {
+  if (/^(?:congelado|congelada)s?\b|\scongelad[oa]s?(?:\b|$)/u.test(name)) return 'chilled';
+  return heads.find(([, head]) => head.test(name))?.[0] ?? explicitCategories.get(normalize(category)) ?? 'grocery';
+}
+
+
+function candidates(name) {
+  const normalized = normalize(name);
+  return { normalized, bare: normalized.replace(leading, '').replace(trailing, '') };
+}
+
+// Existing API: only explicit product aliases are images. Call productVisualFor
+// for the enhanced resolution (including clearly labelled approximations).
 export function productImageFor(name) {
-  if (typeof name !== 'string' || name.length > 150) return null;
-  const normalized = name.toLocaleLowerCase('es')
-    .normalize('NFD').replace(/\p{M}/gu, '')
-    .trim().replace(/\s+/gu, ' ');
-  return imageByAlias.get(normalized) ??
-    imageByAlias.get(normalized.replace(initialQuantity, '').replace(finalQuantity, '')) ??
-    null;
+  const { normalized, bare } = candidates(name);
+  const photo = exact.get(normalized) ?? exact.get(bare);
+  return photo ? PHOTOS[photo.key] : null;
+}
+
+// A design cue, not an ID match. No typed text, image URL or identifier is
+// transmitted, persisted, or interpreted as a path.
+function likelyCutout(name) {
+  if (/^(?:jugos?|zumos?|nectar)(?:\s|$)/u.test(name)) return 'jugo';
+  if (/^jabon(?:es)?(?:\s+(?:para manos|de manos|corporal|de tocador|en barra|aroma|neutro|liquido)(?:\s|$)|$)/u.test(name)) return 'jabon';
+  if (/^detergentes?(?:\s|$)/u.test(name)) return 'detergente';
+  if (/^(?:pan (?:integral|artesanal|de masa madre)|baguettes?|panecillos?)(?:\s|$)/u.test(name)) return 'pan';
+  return null;
+}
+
+export function productVisualFor(name, category = '') {
+  const { normalized, bare } = candidates(name);
+  const photo = exact.get(normalized) ?? exact.get(bare);
+  if (photo) return { kind: 'photo', key: photo.key, category: photo.category, src: PHOTOS[photo.key] };
+  const inferred = fuzzySingle(bare);
+  if (inferred) {
+    return { kind: 'approximate', key: inferred.key, category: inferred.category, src: PHOTOS[inferred.key] };
+  }
+  const inferredCategory = categoryFor(bare, category);
+  const key = likelyCutout(bare);
+  if (key) {
+    return { kind: 'approximate', key, category: inferredCategory, src: PHOTOS[key] };
+  }
+  if (inferredCategory !== 'grocery') {
+    return { kind: 'approximate', key: inferredCategory, category: inferredCategory, src: categoryArt.get(inferredCategory) };
+  }
+  return { kind: 'generic', key: 'bolsa', category: 'grocery', src: PHOTOS.bolsa };
 }

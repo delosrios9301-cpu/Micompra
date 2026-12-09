@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { productImageFor } from './product-images.js';
+import { productImageFor, productVisualFor } from './product-images.js';
 
 test('recognizes common products, spelling, plurals and explicit variants', () => {
   for (const [original, variant] of [
@@ -49,4 +49,68 @@ test('references six distinct local WebPs small enough to inline in the app bund
     assert.equal(bytes.subarray(8, 12).toString(), 'WEBP');
     assert.ok(bytes.length < 4096);
   }
+});
+
+test('the visual resolver distinguishes known foods, plausible typos and unsupported names', () => {
+  for (const [input, expected, kind] of [
+    ['NÁRANJAS 500g', 'naranja', 'photo'],
+    ['narnaja', 'naranja', 'approximate'],
+    ['tomtes', 'tomate', 'approximate'],
+    ['lechgua', 'lechuga', 'approximate'],
+    ['guineos', 'banano', 'photo'],
+    ['pan de molde', 'pan', 'photo'],
+    ['jabón en barra', 'jabon', 'photo'],
+    ['detergente para ropa', 'detergente', 'photo'],
+    ['artículo personalizado', 'bolsa', 'generic'],
+    ['huecos', 'bolsa', 'generic'],
+    ['nuevos', 'bolsa', 'generic'],
+    ['/assets/lechuga.webp', 'bolsa', 'generic'],
+    ['', 'bolsa', 'generic']
+  ]) {
+    const result = productVisualFor(input);
+    assert.equal(result.key, expected, input);
+    assert.equal(result.kind, kind, input);
+    assert.match(result.src, /^file:/);
+  }
+});
+
+test('compound names favor the actual product type rather than a pictured ingredient', () => {
+  const citrusDrink = productVisualFor('500 ml de jugo de naranja', 'Frutas');
+  assert.equal(citrusDrink.key, 'jugo');
+  assert.equal(citrusDrink.category, 'drinks');
+  assert.equal(citrusDrink.kind, 'approximate');
+  assert.notEqual(citrusDrink.src, productImageFor('naranja'));
+  const sauce = productVisualFor('salsa de tomate', 'Frutas y verduras');
+  assert.deepEqual([sauce.kind, sauce.category], ['approximate', 'pantry']);
+  assert.notEqual(sauce.src, productImageFor('tomate'));
+  assert.equal(productVisualFor('jabón aroma naranja').key, 'jabon');
+  assert.equal(productVisualFor('lechuga y tomate').key, 'produce');
+  assert.equal(productVisualFor('tomate congelado').key, 'chilled');
+});
+
+test('unsupported names show a transparent category cue or the generic bag, never an empty image', () => {
+  for (const category of ['Frutas y verduras', 'Lácteos', 'Bebidas', 'Cuidado personal', 'Mascotas']) {
+    const result = productVisualFor('Marca X', category);
+    assert.equal(result.kind, 'approximate');
+    assert.match(result.src, /^data:image\/svg\+xml,/);
+    const svg = decodeURIComponent(result.src.split(',')[1]);
+    assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 56 56" fill="none"/);
+    assert.doesNotMatch(svg, /<rect|background|<script|href=|Marca X/);
+  }
+  const empty = productVisualFor(undefined);
+  assert.equal(empty.kind, 'generic');
+  assert.equal(empty.key, 'bolsa');
+  assert.ok(empty.src.endsWith('/producto-bolsa.webp'));
+});
+
+test('all 12 local cutouts include WebP alpha and stay small enough for app-bundle inline', () => {
+  const names = ['naranja', 'tomate', 'lechuga', 'banano', 'arroz', 'huevos', 'leche',
+    'jugo', 'pan', 'jabon', 'detergente', 'bolsa'];
+  const assets = names.map(key => readFileSync(new URL('./assets/producto-' + key + '.webp', import.meta.url)));
+  for (const bytes of assets) {
+    assert.equal(bytes.subarray(8, 16).toString(), 'WEBPVP8X');
+    assert.notEqual(bytes[20] & 0x10, 0, 'alpha flag required for visible background transparency');
+    assert.ok(bytes.length < 4096);
+  }
+  assert.ok(assets.reduce((total, bytes) => total + bytes.length, 0) < 44_000);
 });
