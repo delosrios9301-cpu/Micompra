@@ -364,3 +364,13 @@
   .estanteria-app .b-nav .b-mark { font-size: 19px; }
   .estanteria-app .b-nav .b-menu { padding-inline: 8px; }
 }
+
+/* No anunciar sincronización normal; distinguir un aviso de APK de un problema de red. */
+.estanteria-app .quiet-sync { display:inline-flex;align-items:center;gap:.25rem;font-size:.72rem;line-height:1.15;color:var(--brand-text);max-width:10rem; }
+.estanteria-app .quiet-sync[hidden] { display:none; }
+.estanteria-app .quiet-sync .icon {flex-shrink:0}
+.estanteria-app .apk-notice { margin:.35rem 0 .85rem;padding:.6rem .7rem;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem;border:1px solid var(--line);border-radius:1rem;background:var(--pale);color:var(--ink);font-size:.84rem; }
+.estanteria-app .apk-notice>span { display:flex;align-items:center;flex-wrap:wrap;gap:.25rem; }
+.estanteria-app .apk-settings { margin:1rem 0; }
+.estanteria-app .apk-settings p { margin:.5rem 0; }
+@media(max-width:410px){ .estanteria-app .quiet-sync{max-width:72px;font-size:.64rem} }

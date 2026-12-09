@@ -1,6 +1,8 @@
 import { addStock, readDraftFlags, writeDraftFlags, forgetDraftFlags } from './purchase-integrity.js';
 import './styles.css';
 import './estanteria.css';
+import { Capacitor } from '@capacitor/core';
+import { syncWarning, readAndroidUpdate } from './user-notices.js';
 import { productVisualFor } from './product-images.js';
 import { comparePaidPrices } from './price-comparison.js';
 import { createWorkspaceStore } from './store.js';
@@ -13,6 +15,41 @@ import {
 } from './model.js';
 
 const root = document.querySelector('#app');
+const androidApk = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+let apkUpdate = { state: 'idle' };
+let apkCheckActive = false;
+let lastApkCheck = 0;
+
+function apkNotice() {
+  return apkUpdate.state === 'available' ? '<div class="apk-notice" role="status"><span>' +
+    icon('bell', 17) + '<strong>Actualización disponible</strong> · ' + safe(apkUpdate.versionName) +
+    '</span><button class="btn btn-primary btn-small" data-action="apk-download">Descargar APK</button></div>' : '';
+}
+function apkSettings() {
+  if (!androidApk) return '';
+  const labels = { idle: 'Puedes comprobar si hay una versión nueva.', checking: 'Comprobando…', unavailable: 'No se pudo verificar la versión disponible.', current: 'Ya tienes la última versión.', available: 'Hay una nueva versión disponible.' };
+  return '<section class="surface-panel apk-settings"><h3>Actualizaciones de Android</h3><p role="status">' + labels[apkUpdate.state] + '</p><button class="btn btn-secondary pill" data-action="apk-check" ' +
+    (apkCheckActive ? 'disabled' : '') + '>Buscar actualización</button></section>';
+}
+function refreshApkNotice() {
+  const area = document.querySelector('[data-apk-notice]');
+  if (area) area.innerHTML = apkNotice();
+  const settings = document.querySelector('[data-apk-settings]');
+  if (settings) settings.innerHTML = apkSettings();
+}
+async function checkApk(force = false) {
+  if (!androidApk || apkCheckActive || (!force && Date.now() - lastApkCheck < 5 * 60_000)) return;
+  apkCheckActive = true;
+  lastApkCheck = Date.now();
+  if (apkUpdate.state !== 'available') apkUpdate = { state: 'checking' };
+  refreshApkNotice();
+  try {
+    const { App } = await import('@capacitor/app');
+    const result = await readAndroidUpdate(await App.getInfo());
+    apkUpdate = result;
+  } catch { apkUpdate = { state: 'unavailable' }; }
+  finally { apkCheckActive = false; refreshApkNotice(); }
+}
 let workspace = createEmptyWorkspace();
 let currentView = 'inicio';
 let selectedListId = null;
@@ -176,9 +213,9 @@ function mobileNav() {
     icon(glyph, 18) + '<span>' + label + '</span>' + (id === 'comprar' && purchaseDraft.length ? '<b class="b-nav-count" aria-label="' + purchaseDraft.length + ' productos en la bolsa">' + purchaseDraft.length + '</b>' : '') + '</button>').join('') + '</nav>';
 }
 function statusLabel() {
-  const value = store.getStatus();
-  const online = value === 'Sincronizado con Firebase' || value === 'Sincronizado';
-  return '<span role="status" class="sync-status ' + (online ? 'is-online' : 'is-pending') + '"><i></i>' + safe(value) + '</span>';
+  const message = syncWarning(store.getStatus());
+  return '<span class="quiet-sync" role="status"' + (message ? '' : ' hidden') + '>' +
+    (message ? icon('bell', 16) + '<span>' + safe(message) + '</span>' : '') + '</span>';
 }
 function renderDashboard() {
   const active = workspace.lists.find(row => row.status !== 'completed');
@@ -325,7 +362,7 @@ function renderMore() {
     { id: 'configuracion', title: 'Configuración', text: 'Cuenta, moneda y preferencias.', icon: 'settings' }
   ];
   return sectionHeading('HERRAMIENTAS DE MI COMPRA', 'Mi hogar', 'Tus listas, gastos y herramientas del hogar.', null, '') +
-    '<div class="b-brief"><button class="btn btn-secondary pill" data-action="open-auth">Mi cuenta</button></div>' +
+    '<div class="b-brief"><button class="btn btn-secondary pill" data-action="open-auth">Mi cuenta</button></div><div data-apk-settings>' + apkSettings() + '</div>' +
     '<div class="tools-grid">' + links.map(row => '<button class="tool-card" data-action="navigate" data-view="' + row.id + '"><span class="tool-icon">' + icon(row.icon, 22) + '</span><strong>' + row.title + '</strong><small>' + row.text + '</small><span class="tool-arrow">' + icon('arrow', 16) + '</span></button>').join('') + '</div>';
 }
 function renderCatalog() {
@@ -604,7 +641,7 @@ function modalHtml() {
 }
 
 function authScreen() {
-  return '<main class="auth-gate"><section class="auth-card"><div class="auth-brand"><span class="brand-mark">' + icon('leaf', 25) + '</span><span class="brand-name">mi<span>compra</span></span></div><p class="eyebrow">ACCESO SEGURO</p><h1>Bienvenido de nuevo</h1><p class="auth-gate-copy">Inicia sesión para acceder a tus listas, compras, inventario y finanzas. El acceso requiere invitación del propietario.</p><form data-form="auth"><label class="field"><span>Correo electrónico</span><input name="email" type="email" required autocomplete="email" placeholder="tu@correo.com"></label><label class="field"><span>Contraseña</span><input name="password" type="password" required autocomplete="current-password" placeholder="Tu contraseña"></label><button class="btn btn-primary btn-wide" type="submit">Iniciar sesión ' + icon('arrow', 15) + '</button></form><div class="auth-links"><button data-action="forgot-password">¿Olvidaste tu contraseña?</button></div><p class="auth-note">Acceso exclusivo para usuarios autorizados por el propietario. La sesión se mantendrá activa hasta que cierres sesión.</p></section><div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></main>';
+  return '<main class="auth-gate"><section class="auth-card"><div class="auth-brand"><span class="brand-mark">' + icon('leaf', 25) + '</span><span class="brand-name">mi<span>compra</span></span></div><p class="eyebrow">ACCESO SEGURO</p><h1>Bienvenido de nuevo</h1><p class="auth-gate-copy">Inicia sesión para acceder a tus listas, compras, inventario y finanzas. El acceso requiere invitación del propietario.</p><form data-form="auth"><label class="field"><span>Correo electrónico</span><input name="email" type="email" required autocomplete="email" placeholder="tu@correo.com"></label><label class="field"><span>Contraseña</span><input name="password" type="password" required autocomplete="current-password" placeholder="Tu contraseña"></label><button class="btn btn-primary btn-wide" type="submit">Iniciar sesión ' + icon('arrow', 15) + '</button></form><div class="auth-links"><button data-action="forgot-password">¿Olvidaste tu contraseña?</button></div><p class="auth-note">Acceso exclusivo para usuarios autorizados por el propietario. La sesión se mantendrá activa hasta que cierres sesión.</p><p class="auth-note">Estantería · 2.3.1</p><div data-apk-notice>' + apkNotice() + '</div></section><div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></main>';
 }
 
 function render() {
@@ -621,7 +658,7 @@ function render() {
   const page = viewContent();
   root.innerHTML = '<div class="app-shell estanteria-app' + (currentView === 'comprar' && purchaseDraft.length ? ' has-purchase-summary' : '') + '"><main class="main-workspace"><header class="b-nav"><button class="b-mark" data-action="navigate" data-view="inicio">Mi Compra<span aria-hidden="true">✦</span></button><div class="topbar-actions">' +
     statusLabel() + '<button class="pill b-account" data-action="open-auth" aria-label="Mi cuenta">' + initials(store.getUser()?.email) + '</button><button class="pill b-menu" data-action="navigate" data-view="mas">Mi hogar ' + icon('menu', 15) + '</button></div></header><div class="page-container b-main" data-view="' + safe(currentView) + '">' +
-    page + '<footer class="app-footer"><span>Mi Compra 2.3.0 · Estantería</span></footer></div></main>' + mobileNav() + '<div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></div>';
+    '<div data-apk-notice>' + apkNotice() + '</div>' + page + '<footer class="app-footer"><span>Mi Compra 2.3.1 · Estantería</span></footer></div></main>' + mobileNav() + '<div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></div>';
 
 }
 function openModal(name, data = {}) { modalName = name; modalData = data; render(); }
@@ -927,6 +964,11 @@ function handleAction(action, target) {
     if (action === 'open-aisle') window.scrollTo(0, 0);
   }
   else if (action === 'catalog-list') openModal('catalog-list', { id });
+  else if (action === 'apk-check') { void checkApk(true); }
+  else if (action === 'apk-download' && apkUpdate.state === 'available') {
+    const url = apkUpdate.apkUrl;
+    void import('@capacitor/browser').then(({ Browser }) => Browser.open({ url })).catch(() => showToast('No se pudo abrir la descarga. Vuelve a intentarlo.', 'info'));
+  }
   else if (action === 'open-auth') openModal('auth');
   else if (action === 'close-modal') closeModal();
   else if (action === 'open-reset') openModal('reset-workspace');
@@ -1295,14 +1337,8 @@ const store = createWorkspaceStore({
   },
   onDraftError: message => showToast(message, 'info'),
   onStatus: () => {
-    const current = document.querySelector('.b-nav .sync-status');
-    if (current) {
-      const value = store.getStatus();
-      const synced = value === 'Sincronizado con Firebase' || value === 'Sincronizado';
-      current.classList.toggle('is-online', synced);
-      current.classList.toggle('is-pending', !synced);
-      current.replaceChildren(document.createElement('i'), document.createTextNode(value));
-    }
+    const current = document.querySelector('.b-nav .quiet-sync');
+    if (current) current.outerHTML = statusLabel();
   }
 });
 
@@ -1519,7 +1555,13 @@ root.addEventListener('focusout', event => {
 });
 window.addEventListener('beforeunload', () => store.dispose());
 
-if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(error => console.warn('PWA service worker:', error)));
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register(new URL(import.meta.env.BASE_URL + 'sw.js', location.href), { updateViaCache: 'none' }).catch(error => console.warn('PWA service worker:', error)));
+if (androidApk) {
+  void checkApk(true);
+  void import('@capacitor/app').then(({ App }) => App.addListener('appStateChange', ({ isActive }) => {
+    if (isActive) void checkApk();
+  })).catch(() => {});
+}
 render();
 store.initialize().then(result => {
   workspace = normalizeWorkspace(result.workspace);

@@ -12,9 +12,10 @@ test('las listas disponen de filtros accesibles para todos, pendientes y complet
   assert.match(app, /aria-pressed/);
 });
 
-test('el indicador reconoce el estado real del guardado en Firebase', async () => {
+test('la barra muestra solo avisos de sincronización filtrados', async () => {
   const app = await read('./app.js');
-  assert.match(app, /value === 'Sincronizado con Firebase'/);
+  assert.match(app, /syncWarning\(store\.getStatus\(\)\)/);
+  assert.doesNotMatch(app, /document\.createTextNode\(value\)/);
 });
 
 test('la fecha de hoy se construye en hora local, sin convertir a UTC', async () => {
