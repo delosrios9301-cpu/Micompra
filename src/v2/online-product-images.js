@@ -1,0 +1,161 @@
+const endpoint = 'https://search.openfoodfacts.org/search';
+export const photoLicense = 'https://creativecommons.org/licenses/by-sa/3.0/';
+const oneDay = 86_400_000;
+const keyPrefix = 'mi-compra-online-product-photos:v1:';
+const fields = ['code','product_name_es','product_name','brands','quantity','image_front_small_url','images'];
+
+function plain(value) {
+  return typeof value === 'string' ? value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu,'')
+    .replace(/[,](?=\d)/gu,'.').replace(/[^\p{L}\d.]+/gu,' ').trim().replace(/\s+/gu,' ') : '';
+}
+const measurement = /(?:^|\s)(\d+(?:\.\d+)?)\s*(ml|cl|l|g|gr|kg|oz|lb)(?=$|\s)/gu;
+function signature(text) {
+  return [...plain(text).matchAll(measurement)].map(([,n,unit]) => {
+    const factor={kg:1000,g:1,gr:1,l:1000,cl:10,ml:1,oz:1,lb:1}[unit];
+    return Number(n)*factor+':'+({kg:'g',g:'g',gr:'g',l:'ml',cl:'ml',ml:'ml',oz:'oz',lb:'lb'})[unit];
+  });
+}
+function words(text) {
+  return plain(text).replace(measurement,' ').replace(/\s+/gu,' ').trim().split(' ').filter(Boolean);
+}
+export function onlineProductQuery(name) {
+  if (typeof name !== 'string' || name.length>90 || !/^[\p{L}\p{M}\d .,'’()+-]+$/u.test(name.trim())) return '';
+  const normalized=plain(name);
+  return (normalized.match(/\p{L}{3,}/gu) || []).length>=1 ? normalized : '';
+}
+function canSearch(tokens,sizes) {
+  return tokens.length>=2 || (tokens.length===1 && tokens[0].length>=4 && sizes.length>0);
+}
+function providerQuery(name) {
+  const tokens=words(name).map(x=>x.replace(/[^\p{L}0-9]/gu,'')).filter(Boolean);
+  const main=tokens.join(' ');
+  return tokens.length>=3 ? [...new Set([main,tokens.slice(0,-1).join(' '),tokens.slice(1).join(' ')])].map(s=>'"'+s+'"').join(' OR ') : main;
+}
+function safeResult(row) {
+  const code=String(row?.code || '');
+  if (!/^\d{8,14}$/u.test(code)) return null;
+  const title=[row.product_name_es,row.product_name,row.title].find(x=>typeof x==='string' && x.trim());
+  if(!title || title.length>180) return null;
+  try {
+    const u=new URL(row.image_front_small_url || row.src);
+    const folder=code.length>=13 ? [code.slice(0,3),code.slice(3,6),code.slice(6,9),code.slice(9)].join('/') : code;
+    const stem='/images/products/'+folder+'/';
+    if(u.origin!=='https://images.openfoodfacts.org'||u.username||u.password||u.search||u.hash||
+       !u.pathname.startsWith(stem) || !/^front(?:_[a-z]{2,8})?\.\d+\.(?:100|200|400)\.jpg$/u.test(u.pathname.slice(stem.length))) return null;
+    const lang=u.pathname.slice(stem.length).match(/^front_([a-z]+)\./u)?.[1];
+    const photoId=row.images?.selected?.front?.[lang]?.imgid;
+    const creator=row.images?.uploaded?.[photoId]?.uploader ?? row.creator;
+    return {code,title,src:u.href,creator:typeof creator==='string'?creator.slice(0,100):'Colaboradores de Open Food Facts',
+      source:'https://world.openfoodfacts.org/product/'+code,kind:'online'};
+  } catch { return null; }
+}
+export function bestOnlinePhoto(name,hits) {
+  const query=onlineProductQuery(name);
+  if (!query || !Array.isArray(hits)) return null;
+  const qWords=words(query), qSize=signature(query);
+  if(!canSearch(qWords,qSize)) return null;
+  const candidates=new Map();
+  for(const row of hits.slice(0,10)) {
+    const result=safeResult(row);
+    if(!result) continue;
+    const brands=(Array.isArray(row.brands)?row.brands:typeof row.brands==='string'?row.brands.split(','):[])
+      .filter(x=>typeof x==='string').map(x=>words(x.replace(/^\w{2}:/u,''))).filter(x=>x.length);
+    const declaredSize = signature(row.quantity);
+    const labelSizes = [...signature(row.product_name), ...signature(row.product_name_es)];
+    if(qSize.some(x=>!(declaredSize.length ? declaredSize : labelSizes).includes(x)) ||
+       (qSize.length && labelSizes.some(size=>!qSize.includes(size)))) continue;
+    let score=0, matchedTitle='';
+    for (const label of [row.product_name_es,row.product_name]) {
+      const titleTokens=words(label);
+      if(!titleTokens.length) continue;
+      const exactName=titleTokens.join(' ')===qWords.join(' ');
+      const exactWithBrand=brands.some(brand=>[...titleTokens,...brand].sort().join(' ')===qWords.slice().sort().join(' ') ||
+        (brand.every(w=>titleTokens.includes(w)&&qWords.includes(w)) && titleTokens.slice().sort().join(' ')===qWords.slice().sort().join(' ')));
+      // Brandless variants with several hits remain ambiguous. Exact name + size
+      // or brand gets priority but never permits contradictory presentation words.
+      if(exactName || exactWithBrand) {
+        const rank=5+(exactWithBrand?3:0)+(qSize.length?2:0);
+        if(rank>score){score=rank;matchedTitle=label;}
+      }
+    }
+    if(!score) continue;
+    const prev=candidates.get(result.code);
+    if(!prev || prev.score<score) candidates.set(result.code,{result:{...result,title:matchedTitle},score});
+  }
+  const ordered=[...candidates.values()].sort((a,b)=>b.score-a.score);
+  if(!ordered.length || (ordered[1] && ordered[0].score===ordered[1].score)) return null;
+  return ordered[0].result;
+}
+
+export function createOnlinePhotos({storage,fetcher=globalThis.fetch,now=Date.now}={}) {
+  const cache=new Map(), requests=new Set();
+  let nextRequest=0;
+  function key(user){return keyPrefix+encodeURIComponent(user);}
+  function getState(user) {
+    if(!user) return {allow:false,records:new Map()};
+    if(!cache.has(user)) {
+      let v;
+      try {v=JSON.parse(storage?.getItem(key(user))??'{}');} catch {}
+      const entries=(Array.isArray(v?.records)?v.records.slice(-160):[]).filter(entry=>Array.isArray(entry)&&typeof entry[0]==='string'&&entry[1]&&Number.isFinite(entry[1].until)&&entry[1].until>now());
+      cache.set(user,{allow:v?.allow===true,records:new Map(entries)});
+    }
+    return cache.get(user);
+  }
+  function write(user,state) {
+    try {
+      if (!storage) return false;
+      storage.setItem(key(user),JSON.stringify({allow:state.allow,records:[...state.records]}));
+      return true;
+    } catch {return false;}
+  }
+  function get(user,name) {
+    const state=getState(user), record=state.records.get(onlineProductQuery(name));
+    return state.allow && record?.until>now() && record.result ? safeResult(record.result) : null;
+  }
+  async function search(user,name,enabledHere,avoid=()=>false) {
+    const query=onlineProductQuery(name);
+    const state=getState(user);
+    if(!query || !canSearch(words(query),signature(query)) || !state.allow || !enabledHere() || avoid() || globalThis.navigator?.onLine===false) return 'skipped';
+    const cached=state.records.get(query);
+    if(cached?.until>now()) return get(user,name)?'found':'no-match';
+    const token=JSON.stringify([user,query]);
+    if(requests.has(token)||now()<nextRequest) return 'busy';
+    requests.add(token); nextRequest=now()+8500;
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),6500);
+    try {
+      const response=await fetcher(endpoint,{method:'POST',credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal,
+        headers:{'Content-Type':'application/json','X-User-Agent':'MiCompra/2.3.5 (https://mi-compra-d9717.web.app)'},
+        body:JSON.stringify({q:providerQuery(query),langs:['es','en'],page_size:8,boost_phrase:true,fields})});
+      if(response.status===429||response.status===503) nextRequest=Math.max(nextRequest,now()+60_000);
+      if(!response.ok) return 'unavailable';
+      const json=await response.json();
+      if(!Array.isArray(json?.hits)||json.timed_out) return 'unavailable';
+      if(!state.allow||!enabledHere()||avoid()) return 'skipped';
+      const result=bestOnlinePhoto(name,json.hits);
+      state.records.delete(query);
+      state.records.set(query,{result,until:now()+(result?30:1)*oneDay});
+      if(state.records.size>160) state.records.delete(state.records.keys().next().value);
+      write(user,state);
+      return result?'found':'no-match';
+    } catch {return 'unavailable';}
+    finally {clearTimeout(timer);requests.delete(token);}
+  }
+  return {get,search,
+    isEnabled:user=>getState(user).allow,
+    setEnabled(user,allow){
+      if(!user)return false;
+      const state=getState(user);
+      state.allow=Boolean(allow);
+      if(!allow)state.records.clear();
+      return write(user,state);
+    },
+    forget(user,name){
+      if(!user)return;
+      const state=getState(user);
+      state.records.set(onlineProductQuery(name),{result:null,until:now()+oneDay});
+      if(state.records.size>160) state.records.delete(state.records.keys().next().value);
+      write(user,state);
+    }
+  };
+}

@@ -30,6 +30,24 @@ const TYPE_PHOTOS = Object.freeze({
   'potato-chips': new URL('./assets/producto-potato-chips.webp', import.meta.url).href,
   'raw-potato': new URL('./assets/producto-raw-potato.webp', import.meta.url).href,
   'cooked-fries': new URL('./assets/producto-cooked-fries.webp', import.meta.url).href,
+  'apple': new URL('./assets/producto-apple.webp', import.meta.url).href,
+  'mandarin': new URL('./assets/producto-mandarin.webp', import.meta.url).href,
+  'onion': new URL('./assets/producto-onion.webp', import.meta.url).href,
+  'plantain': new URL('./assets/producto-plantain.webp', import.meta.url).href,
+  'cucumber': new URL('./assets/producto-cucumber.webp', import.meta.url).href,
+  'bell-pepper': new URL('./assets/producto-bell-pepper.webp', import.meta.url).href,
+  'chicken': new URL('./assets/producto-chicken.webp', import.meta.url).href,
+  'salmon': new URL('./assets/producto-salmon.webp', import.meta.url).href,
+  'cheese': new URL('./assets/producto-cheese.webp', import.meta.url).href,
+  'yogurt': new URL('./assets/producto-yogurt.webp', import.meta.url).href,
+  'tuna-can': new URL('./assets/producto-tuna-can.webp', import.meta.url).href,
+  'lentils': new URL('./assets/producto-lentils.webp', import.meta.url).href,
+  'toilet-paper': new URL('./assets/producto-toilet-paper.webp', import.meta.url).href,
+  'toothbrush': new URL('./assets/producto-toothbrush.webp', import.meta.url).href,
+  'dish-soap': new URL('./assets/producto-dish-soap.webp', import.meta.url).href,
+  'lotion': new URL('./assets/producto-lotion.webp', import.meta.url).href,
+  'dog-food': new URL('./assets/producto-dog-food.webp', import.meta.url).href,
+  'crackers': new URL('./assets/producto-crackers.webp', import.meta.url).href,
 });
 
 const groups = [
@@ -126,6 +144,7 @@ function fuzzySingle(name) {
 
 function categoryFor(name, category) {
   if (/^(?:congelado|congelada)s?\b|\scongelad[oa]s?(?:\b|$)/u.test(name)) return 'chilled';
+  if (/^(?:chips?|harina|vinagre|conservas?)\s+de\s+(?:platano|manzana|mandarina|cebolla|pepino|pimiento)s?\b|^(?:manzanas?|mandarinas?|cebollas?|platanos?|pepinos?|pimientos?)\s+.*\b(?:chips?|deshidratad[oa]s?|polvo|en lata)\b/u.test(name)) return 'pantry';
   return heads.find(([, head]) => head.test(name))?.[0] ?? explicitCategories.get(normalize(category)) ?? 'grocery';
 }
 
@@ -148,6 +167,19 @@ export function productImageFor(name) {
 // Prioritize the meaning of the whole product (not its flavor or ingredient).
 // Accept brand prefixes for distinctive types; never do this for bare "pasta".
 const types = [
+  ['toilet-paper','care', /^(?:papel(?:es)?\s+higienicos?|rollos?\s+de\s+papel\s+higienico)\b/u],
+  ['toothbrush','care', /^(?:cepillos?\s+dental(?:es)?|cepillos?\s+(?:de|para)\s+(?:los\s+)?dientes)\b/u],
+  ['dish-soap','cleaning', /^(?:(?:lavaplatos|lavavajillas)(?!\s+(?:electric[oa]|industrial|automatic[oa])\b)|(?:jabon|detergente)\s+(?:liquido\s+)?(?:de|para)\s+(?:los\s+)?(?:platos|trastes|vajilla|fregar))\b/u],
+  ['lotion','care', /^(?:lociones?\s+(?:corporal(?:es)?|hidratantes?)|cremas?\s+(?:corporal(?:es)?|de manos|hidratantes?))\b/u],
+  ['dog-food','pets', /^(?:alimento|comida|croquetas?)\s+(?:de|para)\s+(?:los\s+)?(?:perros?|cachorros?)\b/u],
+  ['tuna-can','pantry', /^(?:atun(?:es)?\s+(?:en lata|en (?:agua|aceite)|en conserva)|latas?\s+de\s+atun)\b/u],
+  ['chicken','protein', /^(?:pechugas?\s+(?:de\s+)?pollo(?:\s+(?:crudas?|sin piel|sin hueso|organicas?|frescas?))?|pollo\s+en filetes?)$/u],
+  ['salmon','protein', /^(?:(?:filetes?\s+(?:de\s+)?)?salmon(?:\s+(?:fresco|crudo|atlantico|en filetes))?)$/u],
+  ['cheese','dairy', /^quesos?(?!\s+(?:crema|untable|en polvo|procesado)\b)\b/u],
+  ['yogurt','dairy', /^(?:yogur(?:t|th)?(?:es|s)?|yogures)(?!\s+(?:liquido|bebible)\b)\b/u],
+  ['lentils','pantry', /^lentejas?(?!\s+(?:en lata|cocidas?|preparadas?)\b)\b/u],
+  ['crackers','bakery', /^(?:crackers?|galletas?\s+(?:de soda|saladas?|de agua))\b/u],
+
   ['toothpaste', 'care', /\b(?:dentifricos?|toothpastes?|(?:past[as]+|cremas?|geles?)\s+(?:(?:de|para)\s+(?:(?:los|lavar(?:se)? los)\s+)?dient(?:es?|s)|dent[aá]l(?:es)?|dentl)|dental\s+(?:pasta|crema))\b/u],
   ['tomato-paste', 'pantry', /\b(?:pastas?|pures?|concentrados?)\s+(?:de\s+)?tomat(?:es?)\b/u],
   ['fettuccine', 'pantry', /\b(?:f[ei]t{1,2}[uo](?:c{1,2}h?|ch)in[ei]s?|tallarines?\s+planos?)\b/u],
@@ -159,6 +191,24 @@ const types = [
   ['coffee', 'pantry', /^(?:cafe(?:s)?)(?!\s+(?:con leche|listo|frio))(?:\b|$)/u],
   ['flour', 'pantry', /^harinas?(?:\b|$)/u]
 ];
+// Fresh produce is separate from drinks, snacks, sauces and seasoning.
+const freshHeads = [
+  ['apple', /^manzanas?(?:\b|$)/u],
+  ['mandarin', /^(?:mandarinas?|mandarinn?a?s?|clementinas?|tangerinas?)(?:\b|$)/u],
+  ['onion', /^cebollas?(?:\b|$)/u],
+  ['plantain', /^(?:platanos?|platains?|plantains?)(?:\b|$)/u],
+  ['cucumber', /^pepinos?(?:\b|$)/u],
+  ['bell-pepper', /^(?:piment[oó]nes?|pimenton|pimientos?|aji dulce|ajies dulces)(?:\b|$)/u]
+];
+
+function freshType(label) {
+  if (/\b(?:chips?|harina|jugo|nectar|vinagre|polvo|deshidratad[oa]s?|congelad[oa]s?|salsas?|conservas?|en lata|rallad[oa]s?|frit[oa]s?|hornead[oa]s?)\b/u.test(label)) return null;
+  if (/^platano\s+(?:banana|banano|guineo)s?\b/u.test(label)) return ['banano','produce'];
+  const withoutPackage = label.replace(/^(?:bolsas?|paquetes?|bandejas?|mallas?)\s+de\s+/u,'');
+  const match = freshHeads.find(([, rule]) => rule.test(withoutPackage));
+  return match ? [match[0], 'produce'] : null;
+}
+
 // Distinguish form and packaging before the broad category; keep the typed name unchanged.
 function concreteType(label) {
   if (/^(?:bols(?:a|ita)s?\s+(?:de\s+)?(?:zip\s*(?:l[oa]ck?|top)|(?:con\s+)?cierre(?:\s+(?:zip|hermetico))?|(?:resellables?|reutilizables?|hermeticas?))\b|zip\s*l[oa]ck?\b)/u.test(label)
@@ -186,7 +236,7 @@ function matchedType(name) {
   if (/[<>/\\]/u.test(name)) return null;
   const label = name.replace(/[^a-z0-9 ]+/gu, ' ').trim().replace(/\s+/gu, ' ');
   if (/\b(?:pintura|masilla|electrodos?|soldadura|zapatos?)\b/u.test(label)) return null;
-  return concreteType(label) ?? types.find(([, , rule]) => rule.test(label)) ?? null;
+  return concreteType(label) ?? freshType(label) ?? types.find(([, , rule]) => rule.test(label)) ?? null;
 }
 
 function likelyCutout(name) {
@@ -202,7 +252,7 @@ export function productVisualFor(name, category = '') {
   const photo = exact.get(normalized) ?? exact.get(bare);
   if (photo) return { kind: 'photo', key: photo.key, category: photo.category, src: PHOTOS[photo.key] };
   const type = matchedType(bare);
-  if (type) return { kind: 'approximate', key: type[0], category: type[1], src: TYPE_PHOTOS[type[0]] ?? typeCutouts[type[0]] };
+  if (type) return { kind: 'approximate', key: type[0], category: type[1], src: TYPE_PHOTOS[type[0]] ?? typeCutouts[type[0]] ?? PHOTOS[type[0]] };
   const inferred = fuzzySingle(bare);
   if (inferred) {
     return { kind: 'approximate', key: inferred.key, category: inferred.category, src: PHOTOS[inferred.key] };
@@ -234,6 +284,24 @@ const referenceOptions = [
     ['potato-chips','pantry','potato','Chips de papa','papitas onduladas'],
     ['raw-potato','produce','potato','Papa cruda','patata amarilla'],
     ['cooked-fries','pantry','potato','Papas fritas cocidas','papas servidas french fries'],
+    ['apple','produce','produce','Manzana','manzanas manzana roja manzana verde gala'],
+    ['mandarin','produce','produce','Mandarina','mandarinas clementina tangerina'],
+    ['onion','produce','produce','Cebolla','cebolla blanca cebolla morada'],
+    ['plantain','produce','produce','Plátano de cocinar','plátano verde plátano maduro'],
+    ['cucumber','produce','produce','Pepino','pepinos'],
+    ['bell-pepper','produce','produce','Pimentón','pimiento ají dulce'],
+    ['chicken','protein','meat','Pechuga de pollo','pollo sin piel filete ave'],
+    ['salmon','protein','fish','Salmón fresco','pescado filete salmón'],
+    ['cheese','dairy','dairy','Queso','quesos lácteos'],
+    ['yogurt','dairy','dairy','Yogur','yogurt yogures natural griego'],
+    ['tuna-can','pantry','preserve','Atún en lata','conserva latas atún aceite agua'],
+    ['lentils','pantry','legumes','Lentejas','legumbres granos secos'],
+    ['toilet-paper','care','care','Papel higiénico','rollos papel de baño'],
+    ['toothbrush','care','care','Cepillo de dientes','higiene dental cepillo para dientes'],
+    ['dish-soap','cleaning','cleaning','Lavaplatos líquido','detergente jabón para platos lavavajillas'],
+    ['lotion','care','care','Loción corporal','loción hidratante crema corporal manos'],
+    ['dog-food','pets','pets','Alimento para perro','croquetas cachorro mascota comida'],
+    ['crackers','bakery','bakery','Galletas de soda','cracker galletas saladas de agua'],
     ['flour','pantry','flour','Harina','trigo pan'],
     ['coffee','pantry','coffee','Café','café molido'],
     ['shampoo','care','care','Champú','shampoo pelo'],
@@ -255,4 +323,20 @@ export function visualChoices(name, category = '') {
     + (row.category===auto.category ? 8 : 0)
     + tokens.reduce((n,token)=>n+((normalize(row.label+' '+row.terms).split(' ')).some(word=>word===token) ? 4 : 0),0);
   return referenceOptions.slice().sort((a,b)=>score(b)-score(a) || a.label.localeCompare(b.label,'es')).map(row=>({...row}));
+}
+
+const referenceSections = Object.freeze({
+  produce:'Frutas y verduras', protein:'Carnes y pescados', dairy:'Lácteos',
+  chilled:'Congelados', pantry:'Despensa', drinks:'Bebidas', bakery:'Panadería y galletas',
+  cleaning:'Limpieza', care:'Higiene', pets:'Mascotas'
+});
+export function imageLibrary(query='',category='') {
+  const words=normalize(query).split(' ').filter(Boolean);
+  return referenceOptions.filter(row => (!category || row.category===category) &&
+    words.every(word=>normalize(row.label+' '+row.terms).includes(word)))
+    .sort((a,b)=>a.label.localeCompare(b.label,'es')).map(row=>({...row,section:referenceSections[row.category]}));
+}
+export function imageLibrarySections() {
+  const types=new Set(referenceOptions.map(row=>row.category));
+  return Object.entries(referenceSections).filter(([key])=>types.has(key));
 }
