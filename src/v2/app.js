@@ -302,7 +302,7 @@ function renderDashboard() {
     '" data-action="prisma-select" data-index="' + ((prismaDeck + offset) % 3) + '" aria-label="Mostrar capa: ' + safe(layer.name) +
     '"><span>' + safe(layer.kicker) + '</span><strong>' + safe(layer.name) + '</strong></button>';
   return '<section class="prisma-hub" aria-label="Capas de Mi Compra"><div class="prisma-kicker">' + icon('prism', 17) + ' CRISTAL INTERACTIVO</div>' +
-    '<h1>Prisma<span>.</span></h1><p>Organiza tu compra en capas.</p>' +
+    '<h1>Prisma<span>.</span></h1><p>Organiza tu compra en capas.</p>' + renderPriceComparison() +
     '<div class="prisma-deck">' + button(back,'prisma-back',2) + button(mid,'prisma-mid',1) +
     '<article class="prisma-layer prisma-front"><i class="prisma-reflection" aria-hidden="true"></i><div class="prisma-copy"><span>' + safe(selected.kicker) +
     '</span><h2>' + safe(selected.name) + '</h2><p>' + safe(selected.info) +
@@ -310,9 +310,8 @@ function renderDashboard() {
     icon('arrow',18) + '</button></div>' + sceneThumb(selected.image,'prisma-photo') + '</article></div>' +
     '<div class="prisma-indicator" aria-label="Cambiar capa">' + layers.map((x,i) => '<button data-action="prisma-select" data-index="' + i + '" aria-pressed="' + (i===prismaDeck) + '" aria-label="Capa: ' + safe(x.name) + '"><i></i></button>').join('') +
     '<span>Toca una capa para verla</span></div>' +
-    '<div class="prisma-quick"><button data-action="prisma-prices">' + icon('chart',21) + '<b>Comparar</b><small>Precios pagados</small></button><button data-action="prisma-restock">' + icon('box',21) + '<b>Reponer</b><small>' + (low ? low + ' faltantes' : 'Revisar inventario') + '</small></button></div>' +
-    '<button class="btn btn-secondary prisma-catalog" data-action="open-aisle" data-aisle="all">' + icon('grid',16) + ' Explorar el catálogo ' + icon('arrow',16) + '</button></section>' +
-    renderPriceComparison();
+    '<div class="prisma-quick"><button data-action="navigate" data-view="historial">' + icon('clock',21) + '<b>Historial</b><small>Compras guardadas</small></button><button data-action="prisma-restock">' + icon('box',21) + '<b>Reponer</b><small>' + (low ? low + ' faltantes' : 'Revisar inventario') + '</small></button></div>' +
+    '<button class="btn btn-secondary prisma-catalog" data-action="open-aisle" data-aisle="all">' + icon('grid',16) + ' Explorar el catálogo ' + icon('arrow',16) + '</button></section>';
 }
 function renderPlanning() {
   const list = workspace.lists.find(row => row.id === selectedListId);
@@ -553,11 +552,12 @@ function renderPriceComparison() {
       rows.map(row => { const o = p.observations.get(row.id); return '<li>' + safe(row.name) + ': ' +
         (o ? money(o.price) + ' · ' + safe(dateLabel(o.date)) : 'sin precio comparable') + '</li>'; }).join('') +
       '</ul></div>').join('') + '</details>' : '';
-  return '<section class="surface-panel compare-v3" id="prisma-precios" tabindex="-1">' + header +
+  return '<section class="surface-panel compare-v3" id="prisma-precios" aria-label="Comparación de precios pagados">' + header +
+    (!basket.length ? '<div class="prisma-compare-empty"><strong>Aún no hay una canasta comparable</strong><p>Para ver el gráfico, debe haber compras pagadas de productos equivalentes en al menos dos establecimientos.</p></div>' : '') +
     (legends.length ? legends.slice(0, 4).join('') + (legends.length > 4 ? '<details><summary>Ver otros establecimientos</summary>' + legends.slice(4).join('') + '</details>' : '') +
       '<p class="panel-footnote">' + (basket.length ? 'Precio pagado por una unidad registrada de cada producto equivalente, con descuentos e ITBMS. El anillo compara el total con el mayor de la misma canasta.' :
         'Aún no hay una canasta completa en común. No se declara una tienda más económica.') + '</p>' + details
-      : '<p class="panel-footnote">Compara productos con la misma presentación y unidad cuando tengan compras pagadas con precio verificable en dos tiendas.</p>') +
+      : '') +
     '<p class="panel-footnote">Datos históricos de tus compras, no precios en vivo.</p></section>';
 }
 function renderReports() {
@@ -801,7 +801,7 @@ function modalHtml() {
 }
 
 function authScreen() {
-  return '<main class="auth-gate"><section class="auth-card"><div class="auth-brand"><span class="brand-mark">' + icon('leaf', 25) + '</span><span class="brand-name">mi<span>compra</span></span></div><p class="eyebrow">ACCESO SEGURO</p><h1>Bienvenido de nuevo</h1><p class="auth-gate-copy">Inicia sesión para acceder a tus listas, compras, inventario y finanzas. El acceso requiere invitación del propietario.</p><form data-form="auth"><label class="field"><span>Correo electrónico</span><input name="email" type="email" required autocomplete="email" placeholder="tu@correo.com"></label><label class="field"><span>Contraseña</span><input name="password" type="password" required autocomplete="current-password" placeholder="Tu contraseña"></label><button class="btn btn-primary btn-wide" type="submit">Iniciar sesión ' + icon('arrow', 15) + '</button></form><div class="auth-links"><button data-action="forgot-password">¿Olvidaste tu contraseña?</button></div><p class="auth-note">Acceso exclusivo para usuarios autorizados por el propietario. La sesión se mantendrá activa hasta que cierres sesión.</p><p class="auth-note">Prisma · 2.4.0</p><div data-apk-notice>' + apkNotice() + '</div></section><div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></main>';
+  return '<main class="auth-gate"><section class="auth-card"><div class="auth-brand"><span class="brand-mark">' + icon('leaf', 25) + '</span><span class="brand-name">mi<span>compra</span></span></div><p class="eyebrow">ACCESO SEGURO</p><h1>Bienvenido de nuevo</h1><p class="auth-gate-copy">Inicia sesión para acceder a tus listas, compras, inventario y finanzas. El acceso requiere invitación del propietario.</p><form data-form="auth"><label class="field"><span>Correo electrónico</span><input name="email" type="email" required autocomplete="email" placeholder="tu@correo.com"></label><label class="field"><span>Contraseña</span><input name="password" type="password" required autocomplete="current-password" placeholder="Tu contraseña"></label><button class="btn btn-primary btn-wide" type="submit">Iniciar sesión ' + icon('arrow', 15) + '</button></form><div class="auth-links"><button data-action="forgot-password">¿Olvidaste tu contraseña?</button></div><p class="auth-note">Acceso exclusivo para usuarios autorizados por el propietario. La sesión se mantendrá activa hasta que cierres sesión.</p><p class="auth-note">Prisma · 2.4.1</p><div data-apk-notice>' + apkNotice() + '</div></section><div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></main>';
 }
 
 function render() {
@@ -819,7 +819,7 @@ function render() {
   const page = viewContent();
   root.innerHTML = '<div class="app-shell estanteria-app' + (currentView === 'comprar' && purchaseDraft.length ? ' has-purchase-summary' : '') + '"><main class="main-workspace"><header class="b-nav"><button class="b-mark" data-action="navigate" data-view="inicio">' + icon('prism',22) + '<span>Mi Compra<small>PRISMA</small></span></button><div class="topbar-actions">' +
     statusLabel() + '<button class="pill b-account" data-action="open-auth" aria-label="Mi cuenta">' + initials(store.getUser()?.email) + '</button><button class="pill b-menu" data-action="navigate" data-view="mas">Mi hogar ' + icon('menu', 15) + '</button></div></header><div class="page-container b-main" data-view="' + safe(currentView) + '">' +
-    '<div data-apk-notice>' + apkNotice() + '</div>' + page + '<footer class="app-footer"><span>Mi Compra 2.4.0 · Prisma</span></footer></div></main>' + mobileNav() + '<div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></div>';
+    '<div data-apk-notice>' + apkNotice() + '</div>' + page + '<footer class="app-footer"><span>Mi Compra 2.4.1 · Prisma</span></footer></div></main>' + mobileNav() + '<div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></div>';
 
 }
 function openModal(name, data = {}) { modalName = name; modalData = data; render(); }
@@ -1128,11 +1128,6 @@ function handleAction(action, target) {
   else if (action === 'prisma-select') {
     const i = Number(target.dataset.index);
     if (Number.isInteger(i) && i >= 0 && i < 3) { prismaDeck = i; render(); document.querySelector('.prisma-indicator button[aria-pressed="true"]')?.focus({preventScroll:true}); }
-  }
-  else if (action === 'prisma-prices') {
-    const prices = document.getElementById('prisma-precios');
-    prices?.scrollIntoView({block:'start'});
-    prices?.focus({preventScroll:true});
   }
   else if (action === 'prisma-restock') { inventoryFilter = 'low'; currentView = 'inventario'; render(); window.scrollTo(0,0); }
   else if (action === 'prisma-effects') {

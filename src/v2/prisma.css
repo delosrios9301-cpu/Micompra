@@ -104,3 +104,9 @@
 }
 .prisma-still .prisma-reflection{animation:none}
 @media(prefers-reduced-motion:reduce){.prisma-app .prisma-reflection{animation:none}}
+
+/* Show prices in the first mobile view, without scroll buttons or extra taps. */
+.prisma-app .prisma-hub #prisma-precios{margin:0 0 12px}
+.prisma-app .prisma-compare-empty{padding:9px 11px;margin:4px 0 8px;background:#e7eeff;border:1px solid #bdcbed;border-radius:10px;color:#243970}
+.prisma-app .prisma-compare-empty p{font-size:12px;line-height:1.4;margin:3px 0 0}
+@media(min-width:750px){.prisma-hub #prisma-precios{grid-column:1/-1;grid-row:7}}
