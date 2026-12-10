@@ -87,7 +87,7 @@ export function bestOnlinePhoto(name,hits) {
   return ordered[0].result;
 }
 
-export function createOnlinePhotos({storage,fetcher=globalThis.fetch,now=Date.now,setTimer=setTimeout,clearTimer=clearTimeout}={}) {
+export function createOnlinePhotos({storage,fetcher=globalThis.fetch,now=Date.now,setTimer=setTimeout,clearTimer=clearTimeout,indexedLookup=null}={}) {
   const cache=new Map(), requests=new Map(), pending=new Map();
   let nextRequest=0, timer=null, draining=false;
   const maxPending=24;
@@ -126,15 +126,23 @@ export function createOnlinePhotos({storage,fetcher=globalThis.fetch,now=Date.no
     requests.set(token,{user,controller}); nextRequest=now()+8500;
     const timeout=setTimer(()=>controller.abort(),6500);
     try {
-      const response=await fetcher(endpoint,{method:'POST',credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal,
+      // The same-origin index is a passive reference list: it receives no query.
+      // Do not auto-apply a match if the name has too many plausible candidates.
+      let indexResult=null;
+      if(indexedLookup) {
+        const hits=await Promise.resolve(indexedLookup(name)).catch(()=>[]);
+        if(controller.signal.aborted||!state.allow||!enabledHere()||avoid())return 'skipped';
+        if(Array.isArray(hits)&&hits.length<=10)indexResult=bestOnlinePhoto(name,hits);
+      }
+      const response=indexResult ? null : await fetcher(endpoint,{method:'POST',credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal,
         headers:{'Content-Type':'application/json','X-User-Agent':'MiCompra/2.3.5 (https://mi-compra-d9717.web.app)'},
         body:JSON.stringify({q:providerQuery(query),langs:['es','en'],page_size:8,boost_phrase:true,fields})});
-      if(response.status===429||response.status===503) nextRequest=Math.max(nextRequest,now()+60_000);
-      if(!response.ok) return 'unavailable';
-      const json=await response.json();
-      if(!Array.isArray(json?.hits)||json.timed_out) return 'unavailable';
+      if(response?.status===429||response?.status===503)nextRequest=Math.max(nextRequest,now()+60_000);
+      if(response&&!response.ok)return 'unavailable';
+      const json=response?await response.json():null;
+      if(response&&(!Array.isArray(json?.hits)||json.timed_out))return 'unavailable';
       if(controller.signal.aborted||!state.allow||!enabledHere()||avoid()) return 'skipped';
-      const result=bestOnlinePhoto(name,json.hits);
+      const result=indexResult??bestOnlinePhoto(name,json.hits);
       state.records.delete(query);
       state.records.set(query,{result,until:now()+(result?30:1)*oneDay});
       if(state.records.size>160) state.records.delete(state.records.keys().next().value);

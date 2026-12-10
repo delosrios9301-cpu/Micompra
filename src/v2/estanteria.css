@@ -475,3 +475,5 @@
 .estanteria-app .mc-gallery-more{margin-top:10px}
 .estanteria-app .mc-image-credit{color:var(--muted);font-size:12px;margin:13px 0 0}
 .estanteria-app .mc-image-credit a{color:var(--brand-text);text-decoration:underline}
+.estanteria-app .mc-packaged-gallery a{color:var(--brand-text);font-size:11px;text-decoration:underline}
+.estanteria-app .mc-packaged-gallery img{border-radius:6px}

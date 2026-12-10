@@ -7,6 +7,7 @@ import { productVisualFor, visualReference, visualChoices, imageLibrary, imageLi
 import { photoPreferences } from './photo-preferences.js';
 import { createCatalogAssistant } from './catalog-assistant.js';
 import { createOnlinePhotos, photoLicense } from './online-product-images.js';
+import { loadReferencePhotoIndex, searchReferencePhotos, asFoodPhotoHits, indexLicense, indexPhotosLicense } from './reference-photo-index.js';
 import { comparePaidPrices } from './price-comparison.js';
 import { createWorkspaceStore } from './store.js';
 import { validateWorkspaceBackup, backupSummary } from './backup.js';
@@ -20,7 +21,7 @@ import {
 const root = document.querySelector('#app');
 const photoPicks = photoPreferences(draftFlagStorage());
 const catalogAssistant = createCatalogAssistant();
-const onlineProductPhotos = createOnlinePhotos({storage:draftFlagStorage()});
+const onlineProductPhotos = createOnlinePhotos({storage:draftFlagStorage(),indexedLookup:async name=>asFoodPhotoHits(await loadReferencePhotoIndex(),name)});
 function photoUser() { return store.getUser()?.uid || (!store.isConfigured ? 'local' : ''); }
 const androidApk = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 let apkUpdate = { state: 'idle' };
@@ -94,6 +95,7 @@ let searchValue = '';
 let aisleFilter = 'all';
 let galleryCategory = '';
 let galleryLimit = 24;
+let indexedPhotos=null, indexedPhotosBusy=false, indexedPhotosError=false, indexedKind='';
 let planningFilter = 'all';
 let inventoryFilter = 'all';
 let activityModule = '';
@@ -443,10 +445,33 @@ function renderMore() {
     '<div class="b-brief"><button class="btn btn-secondary pill" data-action="open-auth">Mi cuenta</button></div><div data-apk-settings>' + apkSettings() + '</div>' +
     '<div class="tools-grid">' + links.map(row => '<button class="tool-card" data-action="navigate" data-view="' + row.id + '"><span class="tool-icon">' + icon(row.icon, 22) + '</span><strong>' + row.title + '</strong><small>' + row.text + '</small><span class="tool-arrow">' + icon('arrow', 16) + '</span></button>').join('') + '</div>';
 }
+async function openReferenceCatalog() {
+  currentView='fotos-envasados'; indexedKind=''; searchValue=''; galleryLimit=20;
+  indexedPhotosError=false;
+  if(!indexedPhotos&&!indexedPhotosBusy) {
+    indexedPhotosBusy=true; render(); window.scrollTo(0,0);
+    try {indexedPhotos=await loadReferencePhotoIndex();}
+    catch {indexedPhotosError=true;}
+    finally {indexedPhotosBusy=false;if(currentView==='fotos-envasados')render();}
+  } else {render();window.scrollTo(0,0);}
+}
+function renderReferenceCatalog() {
+  const title=sectionHeading('ENVASES Y MARCAS','Fotos de productos','Consulta como referencia. Estas fotos no indican que un producto esté disponible en tu supermercado.',null,'');
+  const attribution='<p class="mc-image-credit">Datos derivados del <a href="https://huggingface.co/datasets/openfoodfacts/product-database" target="_blank" rel="noopener noreferrer">catálogo de Open Food Facts y sus proyectos</a> · <a href="' + indexLicense + '" target="_blank" rel="noopener noreferrer">ODbL</a>. Fotos de los colaboradores · <a href="' + indexPhotosLicense + '" target="_blank" rel="noopener noreferrer">CC BY-SA</a>.</p>';
+  const back='<button class="btn btn-secondary btn-small mc-gallery-shortcut" data-action="navigate" data-view="imagenes">Volver a imágenes locales</button>';
+  if(indexedPhotosBusy||!indexedPhotos)return title+back+'<section class="surface-panel inventory-panel" role="status"><p>' + (indexedPhotosError?'No se pudo abrir el catálogo. Tus referencias locales siguen disponibles.':'Abriendo catálogo…') + '</p>' + (indexedPhotosError?'<button class="btn btn-secondary btn-small" data-action="open-reference-catalog">Reintentar</button>':'') + '</section>';
+  const matches=searchReferencePhotos(indexedPhotos,searchValue,indexedKind);
+  const rows=matches.slice(0,galleryLimit);
+  return title+back+'<section class="surface-panel inventory-panel mc-image-library"><div class="panel-heading"><div><span class="eyebrow">CATÁLOGO DE FOTOS</span><h3>' + indexedPhotos.length.toLocaleString('es-PA') + ' referencias</h3></div><span class="period-chip">' + matches.length + ' resultados</span></div><div class="mc-image-filters"><label class="search-field mc-search">' + icon('search',18) + '<input type="search" id="indexed-photo-search" placeholder="Producto, marca o código" aria-label="Buscar fotos de productos" value="' + safe(searchValue) + '"></label><label class="field"><span>Tipo de producto</span><select id="indexed-photo-kind">' +
+  [['','Todos'],['food','Alimentos'],['beauty','Higiene y cuidado'],['petfood','Alimento para mascotas']].map(([value,label])=>'<option value="'+value+'"'+(value===indexedKind?' selected':'')+'>'+label+'</option>').join('')+'</select></label></div>' +
+  (rows.length?'<div class="mc-image-gallery mc-packaged-gallery">'+rows.map(row=>'<article><img src="' + safe(row.src) + '" referrerpolicy="no-referrer" width="64" height="64" loading="lazy" decoding="async" alt="" data-photo-fallback="' + safe(productVisualFor(row.name).src) + '"><strong>' + safe(row.name) + '</strong><small>' + safe([row.brand,row.quantity].filter(Boolean).join(' · ')) + '</small><a href="' + safe(row.link) + '" title="' + safe(row.creator) + '" target="_blank" rel="noopener noreferrer">' + safe(row.provider) + '</a></article>').join('')+'</div>':'<p class="panel-empty">No se encontraron fotos con esos filtros.</p>')+
+  (rows.length<matches.length?'<button class="btn btn-secondary btn-small mc-gallery-more" data-action="expand-image-gallery">Ver más fotos</button>':'')+attribution+'</section>';
+}
 function renderImageLibrary() {
   const images=imageLibrary(searchValue,galleryCategory);
   const visible=images.slice(0,galleryLimit);
   return sectionHeading('REFERENCIAS DE ESTANTERÍA', 'Imágenes de productos', 'Son las imágenes que usa Mi Compra para reconocer productos. Son de referencia, no de una marca específica.', null, '') + onlinePhotoPanel() +
+    '<button class="btn btn-primary mc-gallery-shortcut" data-action="open-reference-catalog">' + icon('image',17) + ' Explorar fotos de envases</button>' +
     '<section class="surface-panel inventory-panel mc-image-library"><div class="panel-heading"><div><span class="eyebrow">BIBLIOTECA AUTOMÁTICA</span><h3>' + images.length + ' imágenes</h3></div><button class="btn btn-secondary btn-small" data-action="navigate" data-view="catalogo">Ir al catálogo</button></div><div class="mc-image-filters"><label class="search-field mc-search">' + icon('search',18) + '<input type="search" id="gallery-search" placeholder="Ej. salmón o papel" aria-label="Buscar imágenes de productos" value="' + safe(searchValue) + '"></label><label class="field"><span>Tipo de producto</span><select id="gallery-category"><option value="">Todos los tipos</option>' +
     imageLibrarySections().map(([key,label])=>'<option value="' + safe(key) + '"' + (key===galleryCategory?' selected':'') + '>' + safe(label) + '</option>').join('') + '</select></label></div>' +
     (images.length ? '<div class="mc-image-gallery">' + visible.map(row=>'<article><img src="' + safe(row.src) + '" alt="" width="64" height="64" loading="lazy" decoding="async"><strong>' + safe(row.label.charAt(0).toUpperCase() + row.label.slice(1)) + '</strong><small>' + safe(row.section) + '</small></article>').join('') + '</div>' : '<p class="panel-empty">No hay una referencia con esa búsqueda. Prueba con otro nombre o tipo.</p>') +
@@ -582,6 +607,7 @@ function viewContent() {
     case 'mas': return renderMore();
     case 'catalogo': return renderCatalog();
     case 'imagenes': return renderImageLibrary();
+    case 'fotos-envasados': return renderReferenceCatalog();
     case 'establecimientos': return renderStores();
     case 'reportes': return renderReports();
     case 'configuracion': return renderSettings();
@@ -1186,8 +1212,10 @@ function handleAction(action, target) {
       logActivity('Finanzas', 'Gasto eliminado', row.title + ' · ' + money(row.amount));
       persist('Gasto eliminado.');
     }
+  } else if (action === 'open-reference-catalog') {
+    void openReferenceCatalog();
   } else if (action === 'expand-image-gallery') {
-    galleryLimit+=24;render();
+    galleryLimit+=currentView==='fotos-envasados'?20:24;render();
     document.querySelector('[data-action="expand-image-gallery"]')?.focus({preventScroll:true});
   } else if (action === 'toggle-online-photos') {
     const user=photoUser();
@@ -1648,10 +1676,11 @@ root.addEventListener('input', event => {
     return;
   }
   const id = event.target.id;
-  if (['inventory-search', 'catalog-search', 'activity-search', 'history-search', 'gallery-search'].includes(id)) {
+  if (['inventory-search', 'catalog-search', 'activity-search', 'history-search', 'gallery-search', 'indexed-photo-search'].includes(id)) {
     const position = event.target.selectionStart;
     searchValue = event.target.value;
     if(id==='gallery-search')galleryLimit=24;
+    if(id==='indexed-photo-search')galleryLimit=20;
     const active = id;
     render();
     const replacement = document.getElementById(active);
@@ -1659,6 +1688,7 @@ root.addEventListener('input', event => {
   }
 });
 root.addEventListener('change', event => {
+  if(event.target.id==='indexed-photo-kind'){indexedKind=event.target.value;galleryLimit=20;render();document.getElementById('indexed-photo-kind')?.focus();return;}
   if (event.target.id === 'gallery-category') { galleryCategory = event.target.value; galleryLimit=24; render(); document.getElementById('gallery-category')?.focus(); return; }
   if (event.target.id === 'purchase-paid' || event.target.id === 'purchase-to-inventory') {
     const field = event.target.id === 'purchase-paid' ? 'paid' : 'addInventory';
