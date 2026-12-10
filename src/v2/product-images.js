@@ -48,6 +48,12 @@ const TYPE_PHOTOS = Object.freeze({
   'lotion': new URL('./assets/producto-lotion.webp', import.meta.url).href,
   'dog-food': new URL('./assets/producto-dog-food.webp', import.meta.url).href,
   'crackers': new URL('./assets/producto-crackers.webp', import.meta.url).href,
+  'butter': new URL('./assets/producto-butter.webp', import.meta.url).href,
+  'seasoning': new URL('./assets/producto-seasoning.webp', import.meta.url).href,
+  'bouillon-cube': new URL('./assets/producto-bouillon-cube.webp', import.meta.url).href,
+  'margarine': new URL('./assets/producto-margarine.webp', import.meta.url).href,
+  'soy-sauce': new URL('./assets/producto-soy-sauce.webp', import.meta.url).href,
+  'oregano': new URL('./assets/producto-oregano.webp', import.meta.url).href,
 });
 
 const groups = [
@@ -145,6 +151,7 @@ function fuzzySingle(name) {
 function categoryFor(name, category) {
   if (/^(?:congelado|congelada)s?\b|\scongelad[oa]s?(?:\b|$)/u.test(name)) return 'chilled';
   if (/^(?:chips?|harina|vinagre|conservas?)\s+de\s+(?:platano|manzana|mandarina|cebolla|pepino|pimiento)s?\b|^(?:manzanas?|mandarinas?|cebollas?|platanos?|pepinos?|pimientos?)\s+.*\b(?:chips?|deshidratad[oa]s?|polvo|en lata)\b/u.test(name)) return 'pantry';
+  if (/^mantequilla\s+de\s+(?:mani|cacahuate|almendra|avellana|coco|nuez|semilla)\b/u.test(name)) return 'pantry';
   return heads.find(([, head]) => head.test(name))?.[0] ?? explicitCategories.get(normalize(category)) ?? 'grocery';
 }
 
@@ -167,6 +174,13 @@ export function productImageFor(name) {
 // Prioritize the meaning of the whole product (not its flavor or ingredient).
 // Accept brand prefixes for distinctive types; never do this for bare "pasta".
 const types = [
+  ['butter','dairy', /^mantequillas?(?:\s+(?!de\s+(?:mani|cacahuate|almendra|avellana|coco|nuez|semilla|karite)\b)(?!vegetal\b)[\p{L} .0-9]+)?$/u],
+  ['margarine','dairy', /^(?:margarinas?|mantequilla vegetal)\b/u],
+  ['seasoning','pantry', /^(?:sazonador(?:es)?$|(?:sazonador(?:es)?|sazon|condimentos?)\s+(?:complet[oa]s?|multiusos?|todo uso|para todo uso)|adobo\s+(?:completo|en polvo|seco))\b/u],
+  ['bouillon-cube','pantry', /^(?:cubitos?$|(?:(?:maggi|magg?y|magui)\s+)?(?:(?:cubitos?|cubos?|pastillas?)\s+(?:(?:de\s+)?(?:caldo|consome|pollo|carne|res|verduras?|maggi|magg?y|magui|knorr))|(?:caldos?|consomes?)\s+en\s+(?:cubitos?|cubos?|pastillas?))\b)/u],
+  ['soy-sauce','pantry', /^salsas?\s+(?:de\s+)?(?:soja|soya|soja\s+oscura|sillao)\b/u],
+  ['oregano','pantry', /^oregano(?:s)?(?:\s+(?:seco|molido|en hojas|deshidratado))?$/u],
+
   ['toilet-paper','care', /^(?:papel(?:es)?\s+higienicos?|rollos?\s+de\s+papel\s+higienico)\b/u],
   ['toothbrush','care', /^(?:cepillos?\s+dental(?:es)?|cepillos?\s+(?:de|para)\s+(?:los\s+)?dientes)\b/u],
   ['dish-soap','cleaning', /^(?:(?:lavaplatos|lavavajillas)(?!\s+(?:electric[oa]|industrial|automatic[oa])\b)|(?:jabon|detergente)\s+(?:liquido\s+)?(?:de|para)\s+(?:los\s+)?(?:platos|trastes|vajilla|fregar))\b/u],
@@ -302,6 +316,12 @@ const referenceOptions = [
     ['lotion','care','care','Loción corporal','loción hidratante crema corporal manos'],
     ['dog-food','pets','pets','Alimento para perro','croquetas cachorro mascota comida'],
     ['crackers','bakery','bakery','Galletas de soda','cracker galletas saladas de agua'],
+    ['butter','dairy','spread','Mantequilla','mantequilla con sal sin sal de leche'],
+    ['seasoning','pantry','seasoning','Sazonador completo','sazón condimento adobo completo todo uso'],
+    ['bouillon-cube','pantry','seasoning','Cubito de caldo','cubo consomé caldo cubito maggi magüi knorr'],
+    ['margarine','dairy','spread','Margarina','mantequilla vegetal untable'],
+    ['soy-sauce','pantry','sauce','Salsa de soya','salsa soja sillao'],
+    ['oregano','pantry','seasoning','Orégano seco','especias orégano en hojas molido'],
     ['flour','pantry','flour','Harina','trigo pan'],
     ['coffee','pantry','coffee','Café','café molido'],
     ['shampoo','care','care','Champú','shampoo pelo'],

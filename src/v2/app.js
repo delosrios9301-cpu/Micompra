@@ -151,7 +151,7 @@ function currentProductVisual(name, category) {
 function productThumb(name, category = '', className = '') {
   const visual = currentProductVisual(name, category);
   const online=visual.kind==='online';
-  return '<span class="product-thumb ' + className + '" data-photo-kind="' + visual.kind + '" aria-hidden="true"' +
+  return '<span class="product-thumb ' + className + '" data-photo-kind="' + visual.kind + '" data-product-photo-name="' + safe(name) + '" aria-hidden="true"' +
     (online ? ' title="Foto de referencia: Open Food Facts · CC BY-SA"' : '') + '><img src="' + safe(visual.src) + '" alt="" width="44" height="44" loading="lazy" decoding="async"' +
     (online?' referrerpolicy="no-referrer" data-photo-fallback="' + safe(localProductVisual(name,category).src) + '"':'') + '></span>';
 }
@@ -160,18 +160,34 @@ function onlinePhotoPanel() {
   const allow=onlineProductPhotos.isEnabled(photoUser());
   return '<aside class="surface-panel mc-online-info"><div><strong>Imágenes de Internet</strong><p>Al guardar un alimento, Mi Compra puede buscar su foto. Envía solo el nombre a <a href="https://world.openfoodfacts.org/" target="_blank" rel="noopener noreferrer">Open Food Facts</a>, no tus listas, precios ni recibos. Las fotos se muestran como referencia (<a href="' + photoLicense + '" target="_blank" rel="noopener noreferrer">CC BY-SA</a>).</p></div><button class="btn btn-secondary btn-small" data-action="toggle-online-photos" aria-pressed="' + allow + '">' + (allow?'Desactivar búsqueda':'Activar búsqueda') + '</button></aside>';
 }
-async function findPhotoInBackground(name,category='',announce=false) {
+function refreshMatchingThumbs(name,category) {
+  for(const thumb of root.querySelectorAll('[data-product-photo-name]')) {
+    if(thumb.dataset.productPhotoName !== name || thumb.closest('[data-photo-preview]'))continue;
+    const img=thumb.querySelector('img');
+    const visual=currentProductVisual(name,category);
+    if(!img||visual.kind!=='online')continue;
+    img.dataset.photoFallback=localProductVisual(name,category).src;
+    img.referrerPolicy='no-referrer';
+    img.src=visual.src;
+    thumb.dataset.photoKind='online';
+    thumb.title='Foto de referencia: Open Food Facts · CC BY-SA';
+  }
+}
+async function findPhotoInBackground(name,category='',announce=false,stillSaved=()=>true) {
   const user=photoUser();
   if(!user || !onlineProductPhotos.isEnabled(user)) return;
   const local=localProductVisual(name,category);
   if(['care','pets','cleaning'].includes(local.category) || (local.category==='produce' && ['apple','mandarin','onion','plantain','cucumber','bell-pepper','carrot','raw-potato','naranja','banano','tomate','lechuga'].includes(local.key))) return;
   const originalModal=modalName;
-  const status=await onlineProductPhotos.search(user,name,()=>photoUser()===user,()=>Boolean(photoPicks.get(user,name)));
+  const valid=()=>photoUser()===user && !photoPicks.get(user,name) && stillSaved();
+  const status=await (announce
+    ? onlineProductPhotos.search(user,name,valid)
+    : onlineProductPhotos.enqueue(user,name,valid));
   if(photoUser()!==user || !onlineProductPhotos.isEnabled(user)) return;
   if(announce && originalModal==='product-picture' && modalName==='product-picture' && modalData.name===name) {
     photoNotice=({found:'Foto encontrada en Open Food Facts.',busy:'Espera unos segundos antes de volver a buscar.',unavailable:'No se pudo consultar Internet. Se conserva la imagen local.',skipped:'Se conserva tu elección o la imagen local. Usa un nombre más específico si quieres buscar en línea.'})[status] ?? 'No hubo una coincidencia clara. Se conserva la imagen local.';
     render();
-  } else if(status==='found' && !modalName) renderUnlessDraftEditing();
+  } else if(status==='found' && valid()) refreshMatchingThumbs(name,category);
 }
 const aisles = [
   { id: 'produce', title: 'Frutas y verduras', image: 'Lechuga' },
@@ -1221,6 +1237,7 @@ function handleAction(action, target) {
   else if (action === 'download-backup') backupWorkspace();
   else if (action === 'forgot-password') openModal('password-reset');
   else if (action === 'sign-out') {
+    onlineProductPhotos.cancelPending(photoUser());
     store.signOut().then(() => { closeModal(); showToast('Sesión cerrada. Tus datos sincronizados siguen en Firebase.'); }).catch(error => showToast(error.message, 'info'));
   }
 }
@@ -1358,16 +1375,17 @@ function handleSubmit(event) {
     list.updatedAt = new Date().toISOString();
     logActivity('Planificar', 'Producto añadido', data.name + ' · ' + list.name);
     persist('Producto añadido a la lista.');
-    void findPhotoInBackground(data.name);
+    void findPhotoInBackground(data.name.trim(),'',false,()=>workspace.lists.some(row=>row.id===list.id&&row.items.some(item=>item.productId===product.id&&item.name===data.name.trim())));
   } else if (action === 'create-product') {
     const exists = workspace.products.find(row => normalizeText(row.name) === normalizeText(data.name));
     if (exists) { showToast('Ese producto ya existe en el catálogo.', 'info'); return; }
     const chosenTax = data.taxRate === 'auto' ? taxRateForNewItem({ name: data.name, category: data.category }, []) : Number(data.taxRate);
     if (!validTaxRate(chosenTax)) { showToast('Selecciona una tasa válida de ITBMS.', 'info'); return; }
-    workspace.products.unshift({ id: createId('prd'), name: data.name.trim(), category: data.category || '', unit: data.unit || 'unidad', taxRate: chosenTax, active: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    const photoProductId=createId('prd');
+    workspace.products.unshift({ id: photoProductId, name: data.name.trim(), category: data.category || '', unit: data.unit || 'unidad', taxRate: chosenTax, active: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
     logActivity('Catálogo', 'Producto creado', data.name);
     closeModal(); persist('Producto añadido al catálogo.');
-    void findPhotoInBackground(data.name,data.category);
+    void findPhotoInBackground(data.name.trim(),data.category,false,()=>workspace.products.some(row=>row.id===photoProductId&&row.active!==false&&row.name===data.name.trim()));
   } else if (action === 'update-product-tax') {
     const product = workspace.products.find(row => row.id === data.id);
     if (!product || !validTaxRate(data.taxRate)) { showToast('Producto o tasa de ITBMS inválidos.', 'info'); return; }
@@ -1391,7 +1409,7 @@ function handleSubmit(event) {
       workspace = next;
       logActivity('Inventario', 'Producto registrado', row.name + ' · ' + row.quantity + ' ' + row.unit);
       closeModal(); persist('Producto añadido al inventario.');
-      void findPhotoInBackground(data.name,data.category);
+      void findPhotoInBackground(data.name.trim(),data.category,false,()=>workspace.inventory.some(item=>item.id===row.id&&item.name===data.name.trim()));
     } catch (error) { showToast(error.message, 'info'); }
   } else if (action === 'inventory-adjust') {
     const row = workspace.inventory.find(item => item.id === data.id);
@@ -1430,14 +1448,15 @@ function handleSubmit(event) {
     if (!data.name.trim() || !Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0 || discount < 0 || discount > quantity * unitPrice) {
       showToast('Revisa el producto, cantidad, precio y descuento.', 'info'); return;
     }
+    const photoDraftId=createId('dit');
     try {
       const taxRate = data.taxRate === 'auto' ? taxForDraftName(data.name) : Number(data.taxRate);
       if (!validTaxRate(taxRate)) { showToast('Selecciona un ITBMS válido.', 'info'); return; }
-      store.addSharedDraftLine({ id: createId('dit'), name: data.name.trim(), quantity, unit: data.unit || 'unidad', unitPrice, discount, taxRate, taxIncluded: form.querySelector('[name="taxIncluded"]')?.checked === true });
+      store.addSharedDraftLine({ id: photoDraftId, name: data.name.trim(), quantity, unit: data.unit || 'unidad', unitPrice, discount, taxRate, taxIncluded: form.querySelector('[name="taxIncluded"]')?.checked === true });
       render();
     } catch (error) { showToast(error.message, 'info'); return; }
     showToast('Producto añadido a la compra.');
-    void findPhotoInBackground(data.name);
+    void findPhotoInBackground(data.name.trim(),'',false,()=>purchaseDraft.some(row=>row.id===photoDraftId&&row.name===data.name.trim())||workspace.purchases.some(p=>p.items.some(row=>row.id===photoDraftId&&row.name===data.name.trim())));
   } else if (action === 'currency') {
     workspace.profile.currency = data.currency;
     logActivity('Configuración', 'Moneda actualizada', 'Moneda: ' + data.currency);

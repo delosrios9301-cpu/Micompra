@@ -87,9 +87,11 @@ export function bestOnlinePhoto(name,hits) {
   return ordered[0].result;
 }
 
-export function createOnlinePhotos({storage,fetcher=globalThis.fetch,now=Date.now}={}) {
-  const cache=new Map(), requests=new Set();
-  let nextRequest=0;
+export function createOnlinePhotos({storage,fetcher=globalThis.fetch,now=Date.now,setTimer=setTimeout,clearTimer=clearTimeout}={}) {
+  const cache=new Map(), requests=new Map(), pending=new Map();
+  let nextRequest=0, timer=null, draining=false;
+  const maxPending=24;
+  const queueLifetime=5*60_000;
   function key(user){return keyPrefix+encodeURIComponent(user);}
   function getState(user) {
     if(!user) return {allow:false,records:new Map()};
@@ -120,9 +122,9 @@ export function createOnlinePhotos({storage,fetcher=globalThis.fetch,now=Date.no
     if(cached?.until>now()) return get(user,name)?'found':'no-match';
     const token=JSON.stringify([user,query]);
     if(requests.has(token)||now()<nextRequest) return 'busy';
-    requests.add(token); nextRequest=now()+8500;
     const controller=new AbortController();
-    const timer=setTimeout(()=>controller.abort(),6500);
+    requests.set(token,{user,controller}); nextRequest=now()+8500;
+    const timeout=setTimer(()=>controller.abort(),6500);
     try {
       const response=await fetcher(endpoint,{method:'POST',credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal,
         headers:{'Content-Type':'application/json','X-User-Agent':'MiCompra/2.3.5 (https://mi-compra-d9717.web.app)'},
@@ -131,23 +133,74 @@ export function createOnlinePhotos({storage,fetcher=globalThis.fetch,now=Date.no
       if(!response.ok) return 'unavailable';
       const json=await response.json();
       if(!Array.isArray(json?.hits)||json.timed_out) return 'unavailable';
-      if(!state.allow||!enabledHere()||avoid()) return 'skipped';
+      if(controller.signal.aborted||!state.allow||!enabledHere()||avoid()) return 'skipped';
       const result=bestOnlinePhoto(name,json.hits);
       state.records.delete(query);
       state.records.set(query,{result,until:now()+(result?30:1)*oneDay});
       if(state.records.size>160) state.records.delete(state.records.keys().next().value);
       write(user,state);
       return result?'found':'no-match';
-    } catch {return 'unavailable';}
-    finally {clearTimeout(timer);requests.delete(token);}
+    } catch {return controller.signal.aborted?'skipped':'unavailable';}
+    finally {clearTimer(timeout);requests.delete(token);}
   }
-  return {get,search,
+  function schedule() {
+    if (timer!==null || draining || !pending.size) return;
+    timer=setTimer(()=>{
+      timer=null;
+      void drain();
+    },Math.max(0,nextRequest-now()));
+  }
+  async function drain() {
+    if(draining) return;
+    draining=true;
+    try {
+      for (const [token, job] of pending) {
+        if(job.until<=now() || !getState(job.user).allow || !job.active()) {
+          pending.delete(token);
+          job.finish('skipped');
+          continue;
+        }
+        if(now()<nextRequest) break;
+        pending.delete(token);
+        let status;
+        try {status=await search(job.user,job.name,job.active);} catch {status='unavailable';}
+        job.finish(status);
+        break;
+      }
+    } finally {
+      draining=false;
+      schedule();
+    }
+  }
+  function enqueue(user,name,active) {
+    const query=onlineProductQuery(name);
+    if(!getState(user).allow || !query || !canSearch(words(query),signature(query)) || !active()) return Promise.resolve('skipped');
+    const token=JSON.stringify([user,query]);
+    if(pending.has(token)) {
+      const job=pending.get(token);
+      // The most recent saved instance of this name is the one that should be checked.
+      job.active=active;
+      return job.promise;
+    }
+    if(requests.has(token) || pending.size>=maxPending) return Promise.resolve('busy');
+    let finish;
+    const promise=new Promise(resolve=>{finish=resolve;});
+    pending.set(token,{user,name,active,until:now()+queueLifetime,finish,promise});
+    schedule();
+    return promise;
+  }
+  function cancelPending(user) {
+    for(const [token,job] of pending) if(job.user===user){pending.delete(token);job.finish('skipped');}
+    for(const request of requests.values()) if(request.user===user) request.controller.abort();
+    if(!pending.size && timer!==null){clearTimer(timer);timer=null;}
+  }
+  return {get,search,enqueue,cancelPending,
     isEnabled:user=>getState(user).allow,
     setEnabled(user,allow){
       if(!user)return false;
       const state=getState(user);
       state.allow=Boolean(allow);
-      if(!allow)state.records.clear();
+      if(!allow){state.records.clear();cancelPending(user);}
       return write(user,state);
     },
     forget(user,name){
