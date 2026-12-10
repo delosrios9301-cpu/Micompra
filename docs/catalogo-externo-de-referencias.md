@@ -1,0 +1,8 @@
+# Catálogo externo de referencias de Mi Compra
+
+`public/assets/referencias-productos-202612.json` es una selección derivada y separada de [Open Food Facts, Open Beauty Facts y Open Pet Food Facts](https://huggingface.co/datasets/openfoodfacts/product-database/tree/574bcb9a17c3f6bd0ca77e84e99a9efcd5ac468d), bajo [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). El archivo contiene solo código de barras, nombre de producto, marca, presentación, clave y revisión de la foto, crédito del fotógrafo cuando está disponible, país etiquetado y tipo. Se conservaron productos con foto frontal de tamaño 200 y se eliminaron códigos y presentaciones duplicados dentro de cada fuente. Se priorizaron Panamá y otros países hispanohablantes. Las etiquetas de país no son datos de disponibilidad ni de inventario comercial.
+
+- Una selección de 2.304 alimentos, 672 referencias de higiene/cuidado y 256 de alimento para mascotas.
+- Las fotografías no se incluyen en la app ni en el índice. Se cargan en el catálogo en lotes visibles directamente desde el proyecto correspondiente. Cada tarjeta enlaza a su ficha y conserva el crédito disponible. Las fotos están bajo [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+- El índice se pide al abrir el catálogo de fotos o al buscar la foto de un alimento con la búsqueda optativa activada. Los términos del catálogo se filtran en el dispositivo, sin enviarlos al servidor del índice. Si la búsqueda en línea de alimentos necesita consultar el proveedor, solo se envía el nombre del producto, no la lista completa ni los recibos.
+- Si no hay conexión o no hay coincidencia fiable, se conserva la referencia local. No se agregan automáticamente 3.232 registros al catálogo personal.

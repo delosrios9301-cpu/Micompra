@@ -1,4 +1,5 @@
 import { typeCutouts } from './product-cutouts.js';
+import { extendedIconFor, iconReferences } from './extended-product-icons.js';
 
 // Enrichment is visual only. Do not use an alias, category or typo match as a product ID.
 const PHOTOS = Object.freeze({
@@ -48,6 +49,24 @@ const TYPE_PHOTOS = Object.freeze({
   'lotion': new URL('./assets/producto-lotion.webp', import.meta.url).href,
   'dog-food': new URL('./assets/producto-dog-food.webp', import.meta.url).href,
   'crackers': new URL('./assets/producto-crackers.webp', import.meta.url).href,
+  'butter': new URL('./assets/producto-butter.webp', import.meta.url).href,
+  'seasoning': new URL('./assets/producto-seasoning.webp', import.meta.url).href,
+  'bouillon-cube': new URL('./assets/producto-bouillon-cube.webp', import.meta.url).href,
+  'margarine': new URL('./assets/producto-margarine.webp', import.meta.url).href,
+  'soy-sauce': new URL('./assets/producto-soy-sauce.webp', import.meta.url).href,
+  'oregano': new URL('./assets/producto-oregano.webp', import.meta.url).href,
+  'avocado': new URL('./assets/producto-avocado.webp', import.meta.url).href,
+  'mango': new URL('./assets/producto-mango.webp', import.meta.url).href,
+  'pineapple': new URL('./assets/producto-pineapple.webp', import.meta.url).href,
+  'strawberry': new URL('./assets/producto-strawberry.webp', import.meta.url).href,
+  'broccoli': new URL('./assets/producto-broccoli.webp', import.meta.url).href,
+  'garlic': new URL('./assets/producto-garlic.webp', import.meta.url).href,
+  'sugar': new URL('./assets/producto-sugar.webp', import.meta.url).href,
+  'salt': new URL('./assets/producto-salt.webp', import.meta.url).href,
+  'black-beans': new URL('./assets/producto-black-beans.webp', import.meta.url).href,
+  'oats': new URL('./assets/producto-oats.webp', import.meta.url).href,
+  'ground-coffee': new URL('./assets/producto-ground-coffee.webp', import.meta.url).href,
+  'ground-beef': new URL('./assets/producto-ground-beef.webp', import.meta.url).href,
 });
 
 const groups = [
@@ -145,6 +164,7 @@ function fuzzySingle(name) {
 function categoryFor(name, category) {
   if (/^(?:congelado|congelada)s?\b|\scongelad[oa]s?(?:\b|$)/u.test(name)) return 'chilled';
   if (/^(?:chips?|harina|vinagre|conservas?)\s+de\s+(?:platano|manzana|mandarina|cebolla|pepino|pimiento)s?\b|^(?:manzanas?|mandarinas?|cebollas?|platanos?|pepinos?|pimientos?)\s+.*\b(?:chips?|deshidratad[oa]s?|polvo|en lata)\b/u.test(name)) return 'pantry';
+  if (/^mantequilla\s+de\s+(?:mani|cacahuate|almendra|avellana|coco|nuez|semilla)\b/u.test(name)) return 'pantry';
   return heads.find(([, head]) => head.test(name))?.[0] ?? explicitCategories.get(normalize(category)) ?? 'grocery';
 }
 
@@ -167,6 +187,20 @@ export function productImageFor(name) {
 // Prioritize the meaning of the whole product (not its flavor or ingredient).
 // Accept brand prefixes for distinctive types; never do this for bare "pasta".
 const types = [
+  ['sugar','pantry', /^(?:azucar(?:es)?(?:\s+(?:blanca|granulada|refinada|de cana|morena))?)$/u],
+  ['salt','pantry', /^(?:sal(?:\s+(?:fina|gruesa|yodada|marina|de mesa|sin yodo))?)$/u],
+  ['black-beans','pantry', /^(?:(?:frijol(?:es)?|porotos?)\s+negros?|judias?\s+negras?)(?:\s+sec[oa]s?)?$/u],
+  ['oats','pantry', /^avena(?:\s+(?:en hojuelas|en copos|integral|laminada|tradicional|instantanea))?$/u],
+  ['ground-beef','protein', /^(?:carne\s+molida(?:\s+de\s+res)?|carne\s+picada\s+de\s+res|res\s+molida)(?:\s+(?:magra|fresca))?$/u],
+  ['ground-coffee','pantry', /^cafe(?:s)?\s+(?:molido|tostado)(?!\s+(?:con leche|listo|frio))(?:\b|$)/u],
+
+  ['butter','dairy', /^mantequillas?(?:\s+(?!de\s+(?:mani|cacahuate|almendra|avellana|coco|nuez|semilla|karite)\b)(?!vegetal\b)[\p{L} .0-9]+)?$/u],
+  ['margarine','dairy', /^(?:margarinas?|mantequilla vegetal)\b/u],
+  ['seasoning','pantry', /^(?:sazonador(?:es)?$|(?:sazonador(?:es)?|sazon|condimentos?)\s+(?:complet[oa]s?|multiusos?|todo uso|para todo uso)|adobo\s+(?:completo|en polvo|seco))\b/u],
+  ['bouillon-cube','pantry', /^(?:cubitos?$|(?:(?:maggi|magg?y|magui)\s+)?(?:(?:cubitos?|cubos?|pastillas?)\s+(?:(?:de\s+)?(?:caldo|consome|pollo|carne|res|verduras?|maggi|magg?y|magui|knorr))|(?:caldos?|consomes?)\s+en\s+(?:cubitos?|cubos?|pastillas?))\b)/u],
+  ['soy-sauce','pantry', /^salsas?\s+(?:de\s+)?(?:soja|soya|soja\s+oscura|sillao)\b/u],
+  ['oregano','pantry', /^oregano(?:s)?(?:\s+(?:seco|molido|en hojas|deshidratado))?$/u],
+
   ['toilet-paper','care', /^(?:papel(?:es)?\s+higienicos?|rollos?\s+de\s+papel\s+higienico)\b/u],
   ['toothbrush','care', /^(?:cepillos?\s+dental(?:es)?|cepillos?\s+(?:de|para)\s+(?:los\s+)?dientes)\b/u],
   ['dish-soap','cleaning', /^(?:(?:lavaplatos|lavavajillas)(?!\s+(?:electric[oa]|industrial|automatic[oa])\b)|(?:jabon|detergente)\s+(?:liquido\s+)?(?:de|para)\s+(?:los\s+)?(?:platos|trastes|vajilla|fregar))\b/u],
@@ -193,6 +227,13 @@ const types = [
 ];
 // Fresh produce is separate from drinks, snacks, sauces and seasoning.
 const freshHeads = [
+  ['avocado', /^(?:aguacates?|paltas?)(?:\b|$)/u],
+  ['mango', /^mangos?(?:\b|$)/u],
+  ['pineapple', /^(?:pinas?|anan(?:a|as))(?:\b|$)/u],
+  ['strawberry', /^(?:fresas?|frutillas?)(?:\b|$)/u],
+  ['broccoli', /^brocoli(?:s)?(?:\b|$)/u],
+  ['garlic', /^ajos?(?:\b|$)/u],
+
   ['apple', /^manzanas?(?:\b|$)/u],
   ['mandarin', /^(?:mandarinas?|mandarinn?a?s?|clementinas?|tangerinas?)(?:\b|$)/u],
   ['onion', /^cebollas?(?:\b|$)/u],
@@ -253,6 +294,8 @@ export function productVisualFor(name, category = '') {
   if (photo) return { kind: 'photo', key: photo.key, category: photo.category, src: PHOTOS[photo.key] };
   const type = matchedType(bare);
   if (type) return { kind: 'approximate', key: type[0], category: type[1], src: TYPE_PHOTOS[type[0]] ?? typeCutouts[type[0]] ?? PHOTOS[type[0]] };
+  const icon = extendedIconFor(bare);
+  if(icon) return {kind:'approximate',key:icon.key,category:icon.category,src:icon.src};
   const inferred = fuzzySingle(bare);
   if (inferred) {
     return { kind: 'approximate', key: inferred.key, category: inferred.category, src: PHOTOS[inferred.key] };
@@ -270,6 +313,7 @@ export function productVisualFor(name, category = '') {
 
 // Manual choices are references from the built-in image catalog only.
 const referenceOptions = [
+  ...iconReferences,
   ...groups.map(([key,category,aliases]) => ({key,category,family:key,label:aliases[0],terms:aliases.join(' '),src:PHOTOS[key]})),
   ...[
     ['fettuccine','pantry','pasta','Fetuccini','tallarines planos'],
@@ -302,6 +346,24 @@ const referenceOptions = [
     ['lotion','care','care','Loción corporal','loción hidratante crema corporal manos'],
     ['dog-food','pets','pets','Alimento para perro','croquetas cachorro mascota comida'],
     ['crackers','bakery','bakery','Galletas de soda','cracker galletas saladas de agua'],
+    ['butter','dairy','spread','Mantequilla','mantequilla con sal sin sal de leche'],
+    ['seasoning','pantry','seasoning','Sazonador completo','sazón condimento adobo completo todo uso'],
+    ['bouillon-cube','pantry','seasoning','Cubito de caldo','cubo consomé caldo cubito maggi magüi knorr'],
+    ['margarine','dairy','spread','Margarina','mantequilla vegetal untable'],
+    ['soy-sauce','pantry','sauce','Salsa de soya','salsa soja sillao'],
+    ['oregano','pantry','seasoning','Orégano seco','especias orégano en hojas molido'],
+    ['avocado','produce','produce','Aguacate','aguacates palta'],
+    ['mango','produce','produce','Mango','mangos mango maduro'],
+    ['pineapple','produce','produce','Piña','piñas ananá'],
+    ['strawberry','produce','produce','Fresas','fresa frutilla'],
+    ['broccoli','produce','produce','Brócoli','brocoli fresco'],
+    ['garlic','produce','produce','Ajo','ajos cabeza de ajo'],
+    ['sugar','pantry','dry','Azúcar','azucar granulada refinada de caña morena'],
+    ['salt','pantry','seasoning','Sal','sal fina gruesa marina yodada'],
+    ['black-beans','pantry','legumes','Frijoles negros','porotos negros judías negras'],
+    ['oats','pantry','dry','Avena','avena en hojuelas copos laminada tradicional'],
+    ['ground-beef','protein','meat','Carne molida de res','carne picada res molida'],
+    ['ground-coffee','pantry','coffee','Café molido','cafe tostado café molido'],
     ['flour','pantry','flour','Harina','trigo pan'],
     ['coffee','pantry','coffee','Café','café molido'],
     ['shampoo','care','care','Champú','shampoo pelo'],
@@ -328,7 +390,7 @@ export function visualChoices(name, category = '') {
 const referenceSections = Object.freeze({
   produce:'Frutas y verduras', protein:'Carnes y pescados', dairy:'Lácteos',
   chilled:'Congelados', pantry:'Despensa', drinks:'Bebidas', bakery:'Panadería y galletas',
-  cleaning:'Limpieza', care:'Higiene', pets:'Mascotas'
+  cleaning:'Limpieza', care:'Higiene', pets:'Mascotas', household:'Hogar',stationery:'Papelería',hardware:'Ferretería'
 });
 export function imageLibrary(query='',category='') {
   const words=normalize(query).split(' ').filter(Boolean);

@@ -7,6 +7,7 @@ import { productVisualFor, visualReference, visualChoices, imageLibrary, imageLi
 import { photoPreferences } from './photo-preferences.js';
 import { createCatalogAssistant } from './catalog-assistant.js';
 import { createOnlinePhotos, photoLicense } from './online-product-images.js';
+import { loadReferencePhotoIndex, searchReferencePhotos, asFoodPhotoHits, indexLicense, indexPhotosLicense } from './reference-photo-index.js';
 import { comparePaidPrices } from './price-comparison.js';
 import { createWorkspaceStore } from './store.js';
 import { validateWorkspaceBackup, backupSummary } from './backup.js';
@@ -20,7 +21,7 @@ import {
 const root = document.querySelector('#app');
 const photoPicks = photoPreferences(draftFlagStorage());
 const catalogAssistant = createCatalogAssistant();
-const onlineProductPhotos = createOnlinePhotos({storage:draftFlagStorage()});
+const onlineProductPhotos = createOnlinePhotos({storage:draftFlagStorage(),indexedLookup:async name=>asFoodPhotoHits(await loadReferencePhotoIndex(),name)});
 function photoUser() { return store.getUser()?.uid || (!store.isConfigured ? 'local' : ''); }
 const androidApk = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 let apkUpdate = { state: 'idle' };
@@ -93,6 +94,8 @@ let toastTimer = null;
 let searchValue = '';
 let aisleFilter = 'all';
 let galleryCategory = '';
+let galleryLimit = 24;
+let indexedPhotos=null, indexedPhotosBusy=false, indexedPhotosError=false, indexedKind='';
 let planningFilter = 'all';
 let inventoryFilter = 'all';
 let activityModule = '';
@@ -151,7 +154,7 @@ function currentProductVisual(name, category) {
 function productThumb(name, category = '', className = '') {
   const visual = currentProductVisual(name, category);
   const online=visual.kind==='online';
-  return '<span class="product-thumb ' + className + '" data-photo-kind="' + visual.kind + '" aria-hidden="true"' +
+  return '<span class="product-thumb ' + className + '" data-photo-kind="' + visual.kind + '" data-product-photo-name="' + safe(name) + '" aria-hidden="true"' +
     (online ? ' title="Foto de referencia: Open Food Facts · CC BY-SA"' : '') + '><img src="' + safe(visual.src) + '" alt="" width="44" height="44" loading="lazy" decoding="async"' +
     (online?' referrerpolicy="no-referrer" data-photo-fallback="' + safe(localProductVisual(name,category).src) + '"':'') + '></span>';
 }
@@ -160,18 +163,34 @@ function onlinePhotoPanel() {
   const allow=onlineProductPhotos.isEnabled(photoUser());
   return '<aside class="surface-panel mc-online-info"><div><strong>Imágenes de Internet</strong><p>Al guardar un alimento, Mi Compra puede buscar su foto. Envía solo el nombre a <a href="https://world.openfoodfacts.org/" target="_blank" rel="noopener noreferrer">Open Food Facts</a>, no tus listas, precios ni recibos. Las fotos se muestran como referencia (<a href="' + photoLicense + '" target="_blank" rel="noopener noreferrer">CC BY-SA</a>).</p></div><button class="btn btn-secondary btn-small" data-action="toggle-online-photos" aria-pressed="' + allow + '">' + (allow?'Desactivar búsqueda':'Activar búsqueda') + '</button></aside>';
 }
-async function findPhotoInBackground(name,category='',announce=false) {
+function refreshMatchingThumbs(name,category) {
+  for(const thumb of root.querySelectorAll('[data-product-photo-name]')) {
+    if(thumb.dataset.productPhotoName !== name || thumb.closest('[data-photo-preview]'))continue;
+    const img=thumb.querySelector('img');
+    const visual=currentProductVisual(name,category);
+    if(!img||visual.kind!=='online')continue;
+    img.dataset.photoFallback=localProductVisual(name,category).src;
+    img.referrerPolicy='no-referrer';
+    img.src=visual.src;
+    thumb.dataset.photoKind='online';
+    thumb.title='Foto de referencia: Open Food Facts · CC BY-SA';
+  }
+}
+async function findPhotoInBackground(name,category='',announce=false,stillSaved=()=>true) {
   const user=photoUser();
   if(!user || !onlineProductPhotos.isEnabled(user)) return;
   const local=localProductVisual(name,category);
-  if(['care','pets','cleaning'].includes(local.category) || (local.category==='produce' && ['apple','mandarin','onion','plantain','cucumber','bell-pepper','carrot','raw-potato','naranja','banano','tomate','lechuga'].includes(local.key))) return;
+  if(['care','pets','cleaning','household','stationery','hardware'].includes(local.category) || (local.category==='produce' && ['apple','mandarin','onion','plantain','cucumber','bell-pepper','carrot','raw-potato','avocado','mango','pineapple','strawberry','broccoli','garlic','naranja','banano','tomate','lechuga'].includes(local.key))) return;
   const originalModal=modalName;
-  const status=await onlineProductPhotos.search(user,name,()=>photoUser()===user,()=>Boolean(photoPicks.get(user,name)));
+  const valid=()=>photoUser()===user && !photoPicks.get(user,name) && stillSaved();
+  const status=await (announce
+    ? onlineProductPhotos.search(user,name,valid)
+    : onlineProductPhotos.enqueue(user,name,valid));
   if(photoUser()!==user || !onlineProductPhotos.isEnabled(user)) return;
   if(announce && originalModal==='product-picture' && modalName==='product-picture' && modalData.name===name) {
     photoNotice=({found:'Foto encontrada en Open Food Facts.',busy:'Espera unos segundos antes de volver a buscar.',unavailable:'No se pudo consultar Internet. Se conserva la imagen local.',skipped:'Se conserva tu elección o la imagen local. Usa un nombre más específico si quieres buscar en línea.'})[status] ?? 'No hubo una coincidencia clara. Se conserva la imagen local.';
     render();
-  } else if(status==='found' && !modalName) renderUnlessDraftEditing();
+  } else if(status==='found' && valid()) refreshMatchingThumbs(name,category);
 }
 const aisles = [
   { id: 'produce', title: 'Frutas y verduras', image: 'Lechuga' },
@@ -181,6 +200,9 @@ const aisles = [
   { id: 'drinks', title: 'Bebidas', image: 'Jugo' },
   { id: 'care', title: 'Higiene', image: 'Pasta de dientes' },
   { id: 'pets', title: 'Mascotas', image: 'Alimento para perro' },
+  { id: 'household', title: 'Hogar', image: 'Bombillo' },
+  { id: 'stationery', title: 'Papelería', image: 'Cuaderno' },
+  { id: 'hardware', title: 'Ferretería', image: 'Martillo' },
   { id: 'other', title: 'Otros', image: '' }
 ];
 function aisleFor(row) {
@@ -423,12 +445,38 @@ function renderMore() {
     '<div class="b-brief"><button class="btn btn-secondary pill" data-action="open-auth">Mi cuenta</button></div><div data-apk-settings>' + apkSettings() + '</div>' +
     '<div class="tools-grid">' + links.map(row => '<button class="tool-card" data-action="navigate" data-view="' + row.id + '"><span class="tool-icon">' + icon(row.icon, 22) + '</span><strong>' + row.title + '</strong><small>' + row.text + '</small><span class="tool-arrow">' + icon('arrow', 16) + '</span></button>').join('') + '</div>';
 }
+async function openReferenceCatalog() {
+  currentView='fotos-envasados'; indexedKind=''; searchValue=''; galleryLimit=20;
+  indexedPhotosError=false;
+  if(!indexedPhotos&&!indexedPhotosBusy) {
+    indexedPhotosBusy=true; render(); window.scrollTo(0,0);
+    try {indexedPhotos=await loadReferencePhotoIndex();}
+    catch {indexedPhotosError=true;}
+    finally {indexedPhotosBusy=false;if(currentView==='fotos-envasados')render();}
+  } else {render();window.scrollTo(0,0);}
+}
+function renderReferenceCatalog() {
+  const title=sectionHeading('ENVASES Y MARCAS','Fotos de productos','Consulta como referencia. Estas fotos no indican que un producto esté disponible en tu supermercado.',null,'');
+  const attribution='<p class="mc-image-credit">Datos derivados del <a href="https://huggingface.co/datasets/openfoodfacts/product-database" target="_blank" rel="noopener noreferrer">catálogo de Open Food Facts y sus proyectos</a> · <a href="' + indexLicense + '" target="_blank" rel="noopener noreferrer">ODbL</a>. Fotos de los colaboradores · <a href="' + indexPhotosLicense + '" target="_blank" rel="noopener noreferrer">CC BY-SA</a>.</p>';
+  const back='<button class="btn btn-secondary btn-small mc-gallery-shortcut" data-action="navigate" data-view="imagenes">Volver a imágenes locales</button>';
+  if(indexedPhotosBusy||!indexedPhotos)return title+back+'<section class="surface-panel inventory-panel" role="status"><p>' + (indexedPhotosError?'No se pudo abrir el catálogo. Tus referencias locales siguen disponibles.':'Abriendo catálogo…') + '</p>' + (indexedPhotosError?'<button class="btn btn-secondary btn-small" data-action="open-reference-catalog">Reintentar</button>':'') + '</section>';
+  const matches=searchReferencePhotos(indexedPhotos,searchValue,indexedKind);
+  const rows=matches.slice(0,galleryLimit);
+  return title+back+'<section class="surface-panel inventory-panel mc-image-library"><div class="panel-heading"><div><span class="eyebrow">CATÁLOGO DE FOTOS</span><h3>' + indexedPhotos.length.toLocaleString('es-PA') + ' referencias</h3></div><span class="period-chip">' + matches.length + ' resultados</span></div><div class="mc-image-filters"><label class="search-field mc-search">' + icon('search',18) + '<input type="search" id="indexed-photo-search" placeholder="Producto, marca o código" aria-label="Buscar fotos de productos" value="' + safe(searchValue) + '"></label><label class="field"><span>Tipo de producto</span><select id="indexed-photo-kind">' +
+  [['','Todos'],['food','Alimentos'],['beauty','Higiene y cuidado'],['petfood','Alimento para mascotas']].map(([value,label])=>'<option value="'+value+'"'+(value===indexedKind?' selected':'')+'>'+label+'</option>').join('')+'</select></label></div>' +
+  (rows.length?'<div class="mc-image-gallery mc-packaged-gallery">'+rows.map(row=>'<article><img src="' + safe(row.src) + '" referrerpolicy="no-referrer" width="64" height="64" loading="lazy" decoding="async" alt="" data-photo-fallback="' + safe(productVisualFor(row.name).src) + '"><strong>' + safe(row.name) + '</strong><small>' + safe([row.brand,row.quantity].filter(Boolean).join(' · ')) + '</small><a href="' + safe(row.link) + '" title="' + safe(row.creator) + '" target="_blank" rel="noopener noreferrer">' + safe(row.provider) + '</a></article>').join('')+'</div>':'<p class="panel-empty">No se encontraron fotos con esos filtros.</p>')+
+  (rows.length<matches.length?'<button class="btn btn-secondary btn-small mc-gallery-more" data-action="expand-image-gallery">Ver más fotos</button>':'')+attribution+'</section>';
+}
 function renderImageLibrary() {
   const images=imageLibrary(searchValue,galleryCategory);
+  const visible=images.slice(0,galleryLimit);
   return sectionHeading('REFERENCIAS DE ESTANTERÍA', 'Imágenes de productos', 'Son las imágenes que usa Mi Compra para reconocer productos. Son de referencia, no de una marca específica.', null, '') + onlinePhotoPanel() +
+    '<button class="btn btn-primary mc-gallery-shortcut" data-action="open-reference-catalog">' + icon('image',17) + ' Explorar fotos de envases</button>' +
     '<section class="surface-panel inventory-panel mc-image-library"><div class="panel-heading"><div><span class="eyebrow">BIBLIOTECA AUTOMÁTICA</span><h3>' + images.length + ' imágenes</h3></div><button class="btn btn-secondary btn-small" data-action="navigate" data-view="catalogo">Ir al catálogo</button></div><div class="mc-image-filters"><label class="search-field mc-search">' + icon('search',18) + '<input type="search" id="gallery-search" placeholder="Ej. salmón o papel" aria-label="Buscar imágenes de productos" value="' + safe(searchValue) + '"></label><label class="field"><span>Tipo de producto</span><select id="gallery-category"><option value="">Todos los tipos</option>' +
     imageLibrarySections().map(([key,label])=>'<option value="' + safe(key) + '"' + (key===galleryCategory?' selected':'') + '>' + safe(label) + '</option>').join('') + '</select></label></div>' +
-    (images.length ? '<div class="mc-image-gallery">' + images.map(row=>'<article><img src="' + safe(row.src) + '" alt="" width="64" height="64" loading="lazy" decoding="async"><strong>' + safe(row.label.charAt(0).toUpperCase() + row.label.slice(1)) + '</strong><small>' + safe(row.section) + '</small></article>').join('') + '</div>' : '<p class="panel-empty">No hay una referencia con esa búsqueda. Prueba con otro nombre o tipo.</p>') + '</section>';
+    (images.length ? '<div class="mc-image-gallery">' + visible.map(row=>'<article><img src="' + safe(row.src) + '" alt="" width="64" height="64" loading="lazy" decoding="async"><strong>' + safe(row.label.charAt(0).toUpperCase() + row.label.slice(1)) + '</strong><small>' + safe(row.section) + '</small></article>').join('') + '</div>' : '<p class="panel-empty">No hay una referencia con esa búsqueda. Prueba con otro nombre o tipo.</p>') +
+    (visible.length<images.length?'<button class="btn btn-secondary btn-small mc-gallery-more" data-action="expand-image-gallery">Ver más imágenes</button>':'') +
+    '<p class="mc-image-credit">Ilustraciones de respaldo: <a href="https://openmoji.org/" target="_blank" rel="noopener noreferrer">OpenMoji</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a>.</p></section>';
 }
 function renderCatalog() {
   const products = workspace.products.filter(row => row.active !== false);
@@ -559,6 +607,7 @@ function viewContent() {
     case 'mas': return renderMore();
     case 'catalogo': return renderCatalog();
     case 'imagenes': return renderImageLibrary();
+    case 'fotos-envasados': return renderReferenceCatalog();
     case 'establecimientos': return renderStores();
     case 'reportes': return renderReports();
     case 'configuracion': return renderSettings();
@@ -722,7 +771,7 @@ function modalHtml() {
 }
 
 function authScreen() {
-  return '<main class="auth-gate"><section class="auth-card"><div class="auth-brand"><span class="brand-mark">' + icon('leaf', 25) + '</span><span class="brand-name">mi<span>compra</span></span></div><p class="eyebrow">ACCESO SEGURO</p><h1>Bienvenido de nuevo</h1><p class="auth-gate-copy">Inicia sesión para acceder a tus listas, compras, inventario y finanzas. El acceso requiere invitación del propietario.</p><form data-form="auth"><label class="field"><span>Correo electrónico</span><input name="email" type="email" required autocomplete="email" placeholder="tu@correo.com"></label><label class="field"><span>Contraseña</span><input name="password" type="password" required autocomplete="current-password" placeholder="Tu contraseña"></label><button class="btn btn-primary btn-wide" type="submit">Iniciar sesión ' + icon('arrow', 15) + '</button></form><div class="auth-links"><button data-action="forgot-password">¿Olvidaste tu contraseña?</button></div><p class="auth-note">Acceso exclusivo para usuarios autorizados por el propietario. La sesión se mantendrá activa hasta que cierres sesión.</p><p class="auth-note">Estantería · 2.3.5</p><div data-apk-notice>' + apkNotice() + '</div></section><div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></main>';
+  return '<main class="auth-gate"><section class="auth-card"><div class="auth-brand"><span class="brand-mark">' + icon('leaf', 25) + '</span><span class="brand-name">mi<span>compra</span></span></div><p class="eyebrow">ACCESO SEGURO</p><h1>Bienvenido de nuevo</h1><p class="auth-gate-copy">Inicia sesión para acceder a tus listas, compras, inventario y finanzas. El acceso requiere invitación del propietario.</p><form data-form="auth"><label class="field"><span>Correo electrónico</span><input name="email" type="email" required autocomplete="email" placeholder="tu@correo.com"></label><label class="field"><span>Contraseña</span><input name="password" type="password" required autocomplete="current-password" placeholder="Tu contraseña"></label><button class="btn btn-primary btn-wide" type="submit">Iniciar sesión ' + icon('arrow', 15) + '</button></form><div class="auth-links"><button data-action="forgot-password">¿Olvidaste tu contraseña?</button></div><p class="auth-note">Acceso exclusivo para usuarios autorizados por el propietario. La sesión se mantendrá activa hasta que cierres sesión.</p><p class="auth-note">Estantería · 2.3.6</p><div data-apk-notice>' + apkNotice() + '</div></section><div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></main>';
 }
 
 function render() {
@@ -739,7 +788,7 @@ function render() {
   const page = viewContent();
   root.innerHTML = '<div class="app-shell estanteria-app' + (currentView === 'comprar' && purchaseDraft.length ? ' has-purchase-summary' : '') + '"><main class="main-workspace"><header class="b-nav"><button class="b-mark" data-action="navigate" data-view="inicio">Mi Compra<span aria-hidden="true">✦</span></button><div class="topbar-actions">' +
     statusLabel() + '<button class="pill b-account" data-action="open-auth" aria-label="Mi cuenta">' + initials(store.getUser()?.email) + '</button><button class="pill b-menu" data-action="navigate" data-view="mas">Mi hogar ' + icon('menu', 15) + '</button></div></header><div class="page-container b-main" data-view="' + safe(currentView) + '">' +
-    '<div data-apk-notice>' + apkNotice() + '</div>' + page + '<footer class="app-footer"><span>Mi Compra 2.3.5 · Estantería</span></footer></div></main>' + mobileNav() + '<div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></div>';
+    '<div data-apk-notice>' + apkNotice() + '</div>' + page + '<footer class="app-footer"><span>Mi Compra 2.3.6 · Estantería</span></footer></div></main>' + mobileNav() + '<div id="modal-root">' + modalHtml() + '</div><div id="toast-region" aria-live="polite"></div></div>';
 
 }
 function openModal(name, data = {}) { modalName = name; modalData = data; render(); }
@@ -1033,6 +1082,7 @@ function handleAction(action, target) {
   else if (action === 'navigate') {
     currentView = target.dataset.view || 'inicio'; selectedListId = null; searchValue = '';
     if (currentView === 'catalogo') aisleFilter = 'all';
+    if (currentView === 'imagenes') {galleryCategory='';galleryLimit=24;}
     render(); window.scrollTo(0, 0);
     if (currentView === 'configuracion') void refreshAccessUsers();
   }
@@ -1162,6 +1212,11 @@ function handleAction(action, target) {
       logActivity('Finanzas', 'Gasto eliminado', row.title + ' · ' + money(row.amount));
       persist('Gasto eliminado.');
     }
+  } else if (action === 'open-reference-catalog') {
+    void openReferenceCatalog();
+  } else if (action === 'expand-image-gallery') {
+    galleryLimit+=currentView==='fotos-envasados'?20:24;render();
+    document.querySelector('[data-action="expand-image-gallery"]')?.focus({preventScroll:true});
   } else if (action === 'toggle-online-photos') {
     const user=photoUser();
     if(!user)return;
@@ -1221,6 +1276,7 @@ function handleAction(action, target) {
   else if (action === 'download-backup') backupWorkspace();
   else if (action === 'forgot-password') openModal('password-reset');
   else if (action === 'sign-out') {
+    onlineProductPhotos.cancelPending(photoUser());
     store.signOut().then(() => { closeModal(); showToast('Sesión cerrada. Tus datos sincronizados siguen en Firebase.'); }).catch(error => showToast(error.message, 'info'));
   }
 }
@@ -1358,16 +1414,17 @@ function handleSubmit(event) {
     list.updatedAt = new Date().toISOString();
     logActivity('Planificar', 'Producto añadido', data.name + ' · ' + list.name);
     persist('Producto añadido a la lista.');
-    void findPhotoInBackground(data.name);
+    void findPhotoInBackground(data.name.trim(),'',false,()=>workspace.lists.some(row=>row.id===list.id&&row.items.some(item=>item.productId===product.id&&item.name===data.name.trim())));
   } else if (action === 'create-product') {
     const exists = workspace.products.find(row => normalizeText(row.name) === normalizeText(data.name));
     if (exists) { showToast('Ese producto ya existe en el catálogo.', 'info'); return; }
     const chosenTax = data.taxRate === 'auto' ? taxRateForNewItem({ name: data.name, category: data.category }, []) : Number(data.taxRate);
     if (!validTaxRate(chosenTax)) { showToast('Selecciona una tasa válida de ITBMS.', 'info'); return; }
-    workspace.products.unshift({ id: createId('prd'), name: data.name.trim(), category: data.category || '', unit: data.unit || 'unidad', taxRate: chosenTax, active: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    const photoProductId=createId('prd');
+    workspace.products.unshift({ id: photoProductId, name: data.name.trim(), category: data.category || '', unit: data.unit || 'unidad', taxRate: chosenTax, active: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
     logActivity('Catálogo', 'Producto creado', data.name);
     closeModal(); persist('Producto añadido al catálogo.');
-    void findPhotoInBackground(data.name,data.category);
+    void findPhotoInBackground(data.name.trim(),data.category,false,()=>workspace.products.some(row=>row.id===photoProductId&&row.active!==false&&row.name===data.name.trim()));
   } else if (action === 'update-product-tax') {
     const product = workspace.products.find(row => row.id === data.id);
     if (!product || !validTaxRate(data.taxRate)) { showToast('Producto o tasa de ITBMS inválidos.', 'info'); return; }
@@ -1391,7 +1448,7 @@ function handleSubmit(event) {
       workspace = next;
       logActivity('Inventario', 'Producto registrado', row.name + ' · ' + row.quantity + ' ' + row.unit);
       closeModal(); persist('Producto añadido al inventario.');
-      void findPhotoInBackground(data.name,data.category);
+      void findPhotoInBackground(data.name.trim(),data.category,false,()=>workspace.inventory.some(item=>item.id===row.id&&item.name===data.name.trim()));
     } catch (error) { showToast(error.message, 'info'); }
   } else if (action === 'inventory-adjust') {
     const row = workspace.inventory.find(item => item.id === data.id);
@@ -1430,14 +1487,15 @@ function handleSubmit(event) {
     if (!data.name.trim() || !Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0 || discount < 0 || discount > quantity * unitPrice) {
       showToast('Revisa el producto, cantidad, precio y descuento.', 'info'); return;
     }
+    const photoDraftId=createId('dit');
     try {
       const taxRate = data.taxRate === 'auto' ? taxForDraftName(data.name) : Number(data.taxRate);
       if (!validTaxRate(taxRate)) { showToast('Selecciona un ITBMS válido.', 'info'); return; }
-      store.addSharedDraftLine({ id: createId('dit'), name: data.name.trim(), quantity, unit: data.unit || 'unidad', unitPrice, discount, taxRate, taxIncluded: form.querySelector('[name="taxIncluded"]')?.checked === true });
+      store.addSharedDraftLine({ id: photoDraftId, name: data.name.trim(), quantity, unit: data.unit || 'unidad', unitPrice, discount, taxRate, taxIncluded: form.querySelector('[name="taxIncluded"]')?.checked === true });
       render();
     } catch (error) { showToast(error.message, 'info'); return; }
     showToast('Producto añadido a la compra.');
-    void findPhotoInBackground(data.name);
+    void findPhotoInBackground(data.name.trim(),'',false,()=>purchaseDraft.some(row=>row.id===photoDraftId&&row.name===data.name.trim())||workspace.purchases.some(p=>p.items.some(row=>row.id===photoDraftId&&row.name===data.name.trim())));
   } else if (action === 'currency') {
     workspace.profile.currency = data.currency;
     logActivity('Configuración', 'Moneda actualizada', 'Moneda: ' + data.currency);
@@ -1618,9 +1676,11 @@ root.addEventListener('input', event => {
     return;
   }
   const id = event.target.id;
-  if (['inventory-search', 'catalog-search', 'activity-search', 'history-search', 'gallery-search'].includes(id)) {
+  if (['inventory-search', 'catalog-search', 'activity-search', 'history-search', 'gallery-search', 'indexed-photo-search'].includes(id)) {
     const position = event.target.selectionStart;
     searchValue = event.target.value;
+    if(id==='gallery-search')galleryLimit=24;
+    if(id==='indexed-photo-search')galleryLimit=20;
     const active = id;
     render();
     const replacement = document.getElementById(active);
@@ -1628,7 +1688,8 @@ root.addEventListener('input', event => {
   }
 });
 root.addEventListener('change', event => {
-  if (event.target.id === 'gallery-category') { galleryCategory = event.target.value; render(); document.getElementById('gallery-category')?.focus(); return; }
+  if(event.target.id==='indexed-photo-kind'){indexedKind=event.target.value;galleryLimit=20;render();document.getElementById('indexed-photo-kind')?.focus();return;}
+  if (event.target.id === 'gallery-category') { galleryCategory = event.target.value; galleryLimit=24; render(); document.getElementById('gallery-category')?.focus(); return; }
   if (event.target.id === 'purchase-paid' || event.target.id === 'purchase-to-inventory') {
     const field = event.target.id === 'purchase-paid' ? 'paid' : 'addInventory';
     writeDraftFlags(draftFlagStorage(), purchaseDraftFlagKey(), { ...readPurchaseDraftFlags(), [field]: event.target.checked }, draftFlagMemory);
