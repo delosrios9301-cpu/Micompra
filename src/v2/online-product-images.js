@@ -135,7 +135,7 @@ export function createOnlinePhotos({storage,fetcher=globalThis.fetch,now=Date.no
         if(Array.isArray(hits)&&hits.length<=10)indexResult=bestOnlinePhoto(name,hits);
       }
       const response=indexResult ? null : await fetcher(endpoint,{method:'POST',credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal,
-        headers:{'Content-Type':'application/json','X-User-Agent':'MiCompra/2.3.6 (https://mi-compra-d9717.web.app)'},
+        headers:{'Content-Type':'application/json','X-User-Agent':'MiCompra/2.4.0 (https://mi-compra-d9717.web.app)'},
         body:JSON.stringify({q:providerQuery(query),langs:['es','en'],page_size:8,boost_phrase:true,fields})});
       if(response?.status===429||response?.status===503)nextRequest=Math.max(nextRequest,now()+60_000);
       if(response&&!response.ok)return 'unavailable';

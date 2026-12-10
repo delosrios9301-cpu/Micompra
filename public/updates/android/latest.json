@@ -1,7 +1,7 @@
 {
   "appId": "com.micompra.panama.android",
-  "versionCode": 23801,
-  "versionName": "2.3.8",
-  "sha256": "c85c3a16c030b562a6a8bc408a257c286e67d28f7f7e531afa6ccab205c20049",
+  "versionCode": 24001,
+  "versionName": "2.4.0",
+  "sha256": "685efc7277ec3ab397679adc882beabbdfd348ffd515f30e834207e946426be8",
   "delivery": "chat"
 }
