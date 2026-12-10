@@ -122,7 +122,7 @@ test('packaged pasta, tomato paste and toothpaste use distinct offline reference
     toothpaste: ['Pasta de dientes', 'Colgate pasta de dientes 90g', 'Pasta para los dientes', 'pasta dentl', 'Dentífrico', 'crema dental con menta'],
     'tomato-paste': ['Pasta de tomate', 'La marca · puré de tomate 250 g'],
     pasta: ['Pasta', 'pastas', 'Pasta integral', 'coditos 500g', 'Pasta Barilla'],
-    oil: ['Aceite de oliva extra virgen'], flour: ['Harina de trigo'], coffee: ['Café molido'], bleach: ['Cloro'], shampoo: ['Shampoo para niños']
+    oil: ['Aceite de oliva extra virgen'], flour: ['Harina de trigo'], coffee: ['Café'], bleach: ['Cloro'], shampoo: ['Shampoo para niños']
   };
   const seen = new Set();
   for (const [key, inputs] of Object.entries(variants)) {

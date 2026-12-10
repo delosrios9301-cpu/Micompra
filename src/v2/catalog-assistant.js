@@ -2,11 +2,11 @@ import { productVisualFor } from './product-images.js';
 
 const aisleByType = Object.freeze({
   produce:'produce', dairy:'cool', protein:'cool', chilled:'cool', pantry:'pantry', bakery:'pantry',
-  cleaning:'cleaning', drinks:'drinks', care:'care', pets:'pets'
+  cleaning:'cleaning', drinks:'drinks', care:'care', pets:'pets', household:'household', stationery:'stationery', hardware:'hardware'
 });
 const labelByAisle = Object.freeze({
   produce:'Frutas y verduras',cool:'Refrigerados',pantry:'Despensa',cleaning:'Limpieza',
-  drinks:'Bebidas',care:'Higiene',pets:'Mascotas',other:'Sin categoría'
+  drinks:'Bebidas',care:'Higiene',pets:'Mascotas',household:'Hogar',stationery:'Papelería',hardware:'Ferretería',other:'Sin categoría'
 });
 const declaredAisles = [
   ['produce', /\b(?:frutas?|verduras?|vegetales?|hortalizas?)\b/u],
@@ -15,7 +15,10 @@ const declaredAisles = [
   ['cleaning', /\b(?:limpieza|aseo del hogar)\b/u],
   ['drinks', /\b(?:bebidas?|jugos?)\b/u],
   ['care', /\b(?:higiene|cuidado personal)\b/u],
-  ['pets', /\b(?:mascotas?|alimento animal)\b/u]
+  ['pets', /\b(?:mascotas?|alimento animal)\b/u],
+  ['household', /\b(?:hogar|accesorios del hogar)\b/u],
+  ['stationery', /\b(?:papeleria|utiles escolares)\b/u],
+  ['hardware', /\b(?:ferreteria|herramientas?)\b/u]
 ];
 
 export function createCatalogAssistant(schedule = callback => {

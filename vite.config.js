@@ -12,6 +12,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.endsWith('/openmoji-products.json')) return 'catalogo-ilustraciones';
           if (!id.includes('node_modules')) return;
           if (id.includes('/@firebase/auth/')) return 'firebase-auth';
           if (id.includes('/@firebase/firestore/')) return 'firebase-firestore';

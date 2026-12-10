@@ -472,3 +472,6 @@
 .estanteria-app .mc-online-result img{object-fit:contain}
 .estanteria-app .mc-online-result small{display:block}
 @media(max-width:530px){.estanteria-app .mc-online-info{grid-template-columns:1fr}.estanteria-app .mc-online-info button{justify-self:start}}
+.estanteria-app .mc-gallery-more{margin-top:10px}
+.estanteria-app .mc-image-credit{color:var(--muted);font-size:12px;margin:13px 0 0}
+.estanteria-app .mc-image-credit a{color:var(--brand-text);text-decoration:underline}
